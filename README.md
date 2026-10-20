@@ -103,8 +103,8 @@ the signed intent to the sponsored relay, `--self-submit` sends it from the sign
 and `--broadcast` publishes it off chain to https://broadcast.intentscan.net under the
 `agentswap-v6` wire standard with the selected settler. Ethereum has no sponsored relay; use
 `--self-submit` or `--broadcast`. Broadcast does not pay for an on-chain announcement.
-`intent list` and `intent status` inspect on-chain announcements, so an off-chain-only intent
-is not visible there until announced on chain.
+`intent status` and `intent list --owner` read the public intent index first, so they also find
+an off-chain-only intent; `intent list --agent` reads only IntentAnnounced logs.
 `--dry-run` returns the unsigned intent and digest, plus authorization on V6 chains, after hash parity
 checks, without signing, creating an envelope, relaying, publishing or sending transactions. Signature-based
 authorization validation runs only on the live path. Use `intent list --owner <address>`
@@ -276,8 +276,8 @@ Look up owner history there with `GET /v1/intents`, passing `owner` (the `--prox
 `chain_ids` (the `--chainid`). Match `order_hash` to the printed intent id and verify the
 standard and settler. Pass `next_before_ms` as `before_ms` for subsequent pages until null.
 A missing record does not prove rejection. Re-running after an error signs a new intent and
-may duplicate a still-active intent. `intent list` and `intent status` only find on-chain
-announcements within the lookback window.
+may duplicate a still-active intent. `intent status` and `intent list --owner` read the intent
+index first; `intent list --agent` finds only on-chain announcements within the lookback window.
 
 ## Authenticated Flows
 

@@ -54,7 +54,7 @@ async fn publish(url: &str, body: &serde_json::Value) -> Result<serde_json::Valu
     if let Some(identity) = &identity { eprintln!("publishing {identity}"); }
     publish_request(url, body).await.map_err(|error| {
         let recovery = identity.unwrap_or_else(|| "broadcast stream".into());
-        eyre!("{}; {recovery}; admission is unknown; re-running after an error signs a new intent and may duplicate a still-active intent; a missing history record does not prove rejection; intent list/status only find on-chain announcements", crate::redact::urls(&error.to_string()))
+        eyre!("{}; {recovery}; admission is unknown; re-running after an error signs a new intent and may duplicate a still-active intent; a missing history record does not prove rejection; intent status and intent list --owner read the intent index first; intent list --agent reads only IntentAnnounced logs", crate::redact::urls(&error.to_string()))
     })
 }
 
