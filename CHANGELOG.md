@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.12.0
+
+### Added
+
+- Ethereum (chain 1, `--chainid 1`) uses the V7 factory, settler and lens for owner intents;
+  all other supported chains retain V6. Quotes and token resolution support Ethereum.
+  Ethereum owner intents use `--self-submit` or `--broadcast`; Ethereum has no sponsored relay.
+  `trade` and `policy` refuse Ethereum because agent delegation is unavailable. Ethereum intent
+  receipts link to Etherscan, and the public RPC uses a 9,000-block default event-history window
+  with the existing RPC and lookback overrides.
+- `intent place --broadcast` publishes a signed intent off chain to the broadcast stream for any
+  chain it serves, under `agentswap-v6` with the chain's settler. Publication reports the intent
+  locator before the request and keeps bounded, redacted stream error diagnostics.
+
+### Changed
+
+- `intent place` takes exactly one of `--relay`, `--self-submit` or `--broadcast` for a live
+  placement.
+- Intent placement, intent list and status, trade, and off-registry token reads check that the RPC
+  answers the requested chain id; on those paths an RPC override for another chain is refused
+  before signing. Ethereum log queries retry intermittent archive-access refusals returned as
+  HTTP 403.
+- Recovery text after a relay, broadcast or self-submit error says that `intent status` and
+  `intent list --owner` read the intent index first and `intent list --agent` reads only logs.
+
 ## 0.11.3
 
 ### Added
@@ -123,17 +148,6 @@
   receive-only tokens, form-encoded app links and explicit replacement of live V6 policies.
 
 ### Changed
-
-- Ethereum (chain 1, `--chainid 1`) uses the V7 factory, settler and lens for owner intents;
-  all other supported chains retain V6. Quotes and token resolution support Ethereum.
-  Ethereum owner intents use `--self-submit` or `--broadcast`; Ethereum has no sponsored relay.
-  `--broadcast` publishes a signed intent off chain to the broadcast stream for any chain it
-  serves, under `agentswap-v6` with the selected settler. `trade` and `policy` refuse Ethereum
-  because agent delegation is unavailable. Ethereum intent receipts link to Etherscan, and the public RPC
-  uses a bounded default event-history window with the existing RPC and lookback overrides.
-  Broadcast publication reports the intent locator before the request and retains bounded,
-  redacted stream error diagnostics. RPC reads validate the requested chain; Ethereum log
-  queries retry intermittent archive-access refusals, and missing intents report the searched window.
 
 - `--self-submit` on `trade` and `intent place` reads the receipt status, and the exit status
   tells the outcomes apart: 3 when the transaction was mined and reverted, 4 when it was sent but
