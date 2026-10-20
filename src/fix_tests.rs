@@ -52,6 +52,8 @@ async fn fix_missing_taker_refuses_before_token_reads() {
 pub(crate) fn metadata_rpc() -> test_rpc::TestRpc {
     use alloy::{primitives::U256, sol_types::{SolCall, SolValue}};
     test_rpc::TestRpc::start(|body| {
+        // Token reads check the RPC's chain first; these quote tests run on BNB Smart Chain.
+        if body["method"] == "eth_chainId" { return Some(test_rpc::ok(body, serde_json::json!("0x38"))); }
         if body["method"] != "eth_call" { return Some(test_rpc::failure(body, "unexpected RPC method")); }
         let tx = &body["params"][0];
         let data = tx["input"].as_str().or(tx["data"].as_str()).unwrap();

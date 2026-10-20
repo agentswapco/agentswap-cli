@@ -58,7 +58,7 @@ impl AgentSwapMcp {
             route.attr.name.as_ref(), "trade" | "intent_place" | "intent_list" | "intent_status" | "policy"
         )) {
             route.attr.description = Some(format!("{} {}",
-                route.attr.description.as_deref().unwrap_or_default(), crate::tokens::V6_CHAINS_NOTE).into());
+                route.attr.description.as_deref().unwrap_or_default(), crate::tokens::PROTOCOL_CHAINS_NOTE).into());
         }
         for route in tool_router.map.values_mut().filter(|route| matches!(route.attr.name.as_ref(), "portfolio" | "grant_link" | "batch_sell_plan" | "batch_sell_run" | "batch_sell_report")) {
             route.attr.description = Some(format!("{} {}", route.attr.description.as_deref().unwrap_or_default(), crate::tokens::HOLDINGS_CHAINS_NOTE).into());
@@ -108,7 +108,7 @@ impl AgentSwapMcp {
         grant_link::grant_link(input).await.map(Json).map_err(tool_error)
     }
 
-    #[tool(description = "Get a swap quote. BNB Smart Chain uses the meta-aggregator and requires the owner's V6 proxy as taker. Amount is an unsigned decimal integer in the input token's smallest unit.")]
+    #[tool(description = "Get a swap quote, including Ethereum (1). BNB Smart Chain uses the meta-aggregator and requires the owner's V6 proxy as taker. Amount is an unsigned decimal integer in the input token's smallest unit.")]
     async fn quote(&self, Parameters(input): Parameters<quote::QuoteInput>) -> std::result::Result<Json<quote::QuoteOutput>, String> {
         quote::quote(&self.client, input)
             .await
@@ -124,7 +124,7 @@ impl AgentSwapMcp {
             .map_err(tool_error)
     }
 
-    #[tool(description = "List supported tokens, optionally filtered by chain_id.")]
+    #[tool(description = "List supported tokens, including Ethereum (1), optionally filtered by chain_id.")]
     async fn tokens(
         &self,
         Parameters(input): Parameters<TokensInput>,
@@ -150,11 +150,12 @@ impl AgentSwapMcp {
             .map_err(tool_error)
     }
 
-    #[tool(description = "Preview an unsigned AgentOrder or sign a live trade; amount, min_out and max_amount are unsigned decimal integers in raw token units. A live trade (dry_run=false) requires --allow-trade and min_out, because the quote server's output is not trusted as the protection floor. dry_run defaults to true and is forced true without --allow-trade. A dry-run returns the quote, unsigned AgentOrder and digest after reading policy generation and checking hash parity against a reachable RPC and deployed V6 proxy. It never signs or returns a signature or signed calldata, and never broadcasts. With self_submit, the result carries self_submit.txHash and txStatus; the receipt wait ends before common MCP request timeouts, and a reverted transaction, or one sent whose receipt was not read, is a tool error that carries the full outcome.")]
+    #[tool(description = "Preview an unsigned AgentOrder or sign a live trade; amount, min_out and max_amount are unsigned decimal integers in raw token units. A live trade (dry_run=false) requires --allow-trade and min_out, because the quote server's output is not trusted as the protection floor. dry_run defaults to true and is forced true without --allow-trade. A dry-run returns the quote, unsigned AgentOrder and digest after reading policy generation and checking hash parity against a reachable RPC and deployed V6 proxy. It never signs or returns a signature or signed calldata, and never sends transactions. With self_submit, the result carries self_submit.txHash and txStatus; the receipt wait ends before common MCP request timeouts, and a reverted transaction, or one sent whose receipt was not read, is a tool error that carries the full outcome.")]
     async fn trade(
         &self,
         Parameters(mut input): Parameters<trade::TradeInput>,
     ) -> std::result::Result<Json<trade::TradeOutcome>, String> {
+        crate::evm::agent_chain_config(&input.chain_id).map_err(tool_error)?;
         if !self.allow_trade {
             input.dry_run = true;
         }
@@ -172,7 +173,7 @@ impl AgentSwapMcp {
         confirmed(outcome, failure)
     }
 
-    #[tool(description = "Preview an unsigned V6 intent and authorization or sign and announce live; amount, start_out, end_out and max_amount are unsigned decimal integers in raw token units. dry_run is forced true without --allow-trade. A dry-run returns the unsigned intent, authorization and digest after on-chain intent-id and authorization-digest parity checks; it never signs, creates or returns a signature or envelope, relays or broadcasts. Signature-based authorization validation runs only live. A live announcement requires --allow-trade and exactly one of relay or self_submit. With self_submit, the result carries tx_hash and tx_status; the receipt wait ends before common MCP request timeouts, and a reverted announce, or one sent whose receipt was not read, is a tool error that carries the full outcome. Requires a reachable RPC and V6 deployment.")]
+    #[tool(description = "Preview an unsigned intent or sign and announce live; amount, start_out, end_out and max_amount are unsigned decimal integers in raw token units. dry_run is forced true without --allow-trade. A dry-run returns the unsigned intent and digest, plus agent authorization on V6, after on-chain hash parity checks; it never signs, creates or returns a signature or envelope, relays, publishes or sends transactions. Signature-based authorization validation runs only live. A live announcement requires --allow-trade and exactly one of relay, self_submit or broadcast. With self_submit, the result carries tx_hash and tx_status; the receipt wait ends before common MCP request timeouts, and a reverted announce, or one sent whose receipt was not read, is a tool error that carries the full outcome. Requires a reachable RPC and protocol deployment. Ethereum uses the owner signer and V7 proxy, with no agent authorization, deadline_secs or sponsored relay. broadcast publishes off chain under agentswap-v6 with the chain settler; on error, admission is unknown and the error carries the intent id and stream locator. The stream locator includes owner-history lookup instructions. Re-running after an error signs a new intent and may duplicate a still-active intent; a missing history record does not prove rejection. list/status only find on-chain announcements.")]
     async fn intent_place(
         &self,
         Parameters(mut input): Parameters<intent::PlaceInput>,
@@ -187,7 +188,7 @@ impl AgentSwapMcp {
         confirmed(outcome, failure)
     }
 
-    #[tool(description = "List V6 intents on chain_id. Either owner or agent is required; a call with neither is refused. By owner, intents come from the intentscan.net intent index, which also holds intents published only to the off-chain stream; by agent, or when the index does not answer, from IntentAnnounced logs within the lookback.")]
+    #[tool(description = "List intents on chain_id. Either owner or agent is required; a call with neither is refused. By owner, intents come from the intentscan.net intent index, which also holds intents published only to the off-chain stream; by agent, or when the index does not answer, from IntentAnnounced logs within the lookback.")]
     async fn intent_list(
         &self,
         Parameters(input): Parameters<intent::ListInput>,
@@ -198,7 +199,7 @@ impl AgentSwapMcp {
         intent::list(input).await.map(|intents| Json(IntentListOutput { intents })).map_err(tool_error)
     }
 
-    #[tool(description = "Inspect one V6 intent by bytes32 id on chain_id: its order from the intentscan.net intent index, which also holds intents published only to the off-chain stream, else from an IntentAnnounced log, with live state from IntentLensV3; with neither, the settler's filled or cancelled state.")]
+    #[tool(description = "Inspect one intent by bytes32 id on chain_id: its order from the intentscan.net intent index, which also holds intents published only to the off-chain stream, else from an IntentAnnounced log, with live state from IntentLensV3; with neither, the settler's filled or cancelled state.")]
     async fn intent_status(
         &self,
         Parameters(input): Parameters<intent::StatusInput>,

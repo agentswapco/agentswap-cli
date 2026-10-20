@@ -1,5 +1,5 @@
 // Token resolution for quote, trade and buy-quota: the built-in registry first, then an address
-// read on chain over the chain's RPC, so an address works on every chain with a V6 deployment.
+// read on chain over the chain's RPC, so an address works on every chain with a protocol deployment.
 // Exports: Token, from_registry, resolve.
 // Deps: crate::{display, evm, order_types::Erc20Metadata, tokens}.
 
@@ -38,9 +38,9 @@ pub async fn resolve(input: &str, chain_id: u64) -> Result<Token> {
     }
     let address = order_types::parse_address(input)?;
     let config = evm::chain_config(&chain_id.to_string()).map_err(|_| {
-        eyre!("token {input} is not in the built-in registry for chain id {chain_id}; an address outside it is accepted only on a chain with a V6 deployment, where it is read on chain")
+        eyre!("token {input} is not in the built-in registry for chain id {chain_id}; an address outside it is accepted only on a chain with a protocol deployment, where it is read on chain")
     })?;
-    let provider = evm::read_provider(&evm::rpc_url(config))?;
+    let provider = evm::read_provider_checked(&evm::rpc_url(config), config.id).await?;
     read_metadata(&provider, address, chain_id).await
 }
 
@@ -80,8 +80,9 @@ mod tests {
     use crate::service::test_rpc::{failure, ok, TestRpc};
     use alloy::sol_types::SolCall;
 
-    fn token_chain(symbol: &'static str, decimals: Option<u8>) -> TestRpc {
+    fn token_chain(chain_id: u64, symbol: &'static str, decimals: Option<u8>) -> TestRpc {
         TestRpc::start(move |body| {
+            if body["method"] == "eth_chainId" { return Some(ok(body, serde_json::json!(format!("0x{chain_id:x}")))); }
             let data = body["params"][0]["input"].as_str().or(body["params"][0]["data"].as_str()).unwrap_or_default();
             let selector = hex::decode(data.trim_start_matches("0x").get(..8).unwrap_or_default()).unwrap_or_default();
             let encoded = if selector == decimalsCall::SELECTOR {
@@ -100,8 +101,8 @@ mod tests {
 
     #[tokio::test]
     async fn an_address_outside_the_registry_is_read_on_chain() {
-        let rpc = token_chain("USDT", Some(18));
-        let provider = evm::read_provider(&rpc.url).unwrap();
+        let rpc = token_chain(56, "USDT", Some(18));
+        let provider = evm::read_provider_checked(&rpc.url, 56).await.unwrap();
         let address = Address::repeat_byte(0x55);
         let token = read_metadata(&provider, address, 56).await.expect("an ERC-20");
         assert_eq!(token, Token { address: address.to_string(), symbol: "USDT (0x5555...5555)".to_string(), decimals: 18 });
@@ -109,8 +110,8 @@ mod tests {
 
     #[tokio::test]
     async fn an_unprintable_symbol_is_replaced_by_the_short_address() {
-        let rpc = token_chain("\u{1b}[31mUSDC", Some(6));
-        let provider = evm::read_provider(&rpc.url).unwrap();
+        let rpc = token_chain(56, "\u{1b}[31mUSDC", Some(6));
+        let provider = evm::read_provider_checked(&rpc.url, 56).await.unwrap();
         let token = read_metadata(&provider, Address::repeat_byte(0x55), 56).await.expect("an ERC-20");
         assert_eq!(token.symbol, "0x5555...5555");
         assert_eq!(token.decimals, 6);
@@ -118,8 +119,8 @@ mod tests {
 
     #[tokio::test]
     async fn an_address_without_decimals_is_refused_and_the_rpc_path_is_not_quoted() {
-        let rpc = token_chain("X", None);
-        let provider = evm::read_provider(&rpc.url).unwrap();
+        let rpc = token_chain(4663, "X", None);
+        let provider = evm::read_provider_checked(&rpc.url, 4663).await.unwrap();
         let error = read_metadata(&provider, Address::repeat_byte(0x55), 4663).await.expect_err("not an ERC-20");
         let message = crate::redact::urls(&format!("{error}"));
         assert!(message.contains("does not answer decimals() on Robinhood Chain"), "{message}");
@@ -132,7 +133,7 @@ mod tests {
         assert_eq!((usdc.symbol.as_str(), usdc.decimals), ("USDC", 6));
         let error = resolve("NOT-A-TOKEN", 8453).await.expect_err("neither symbol nor address");
         assert!(format!("{error}").starts_with("unknown token 'NOT-A-TOKEN'"), "{error}");
-        let error = resolve("0x5555555555555555555555555555555555555555", 1).await.expect_err("no V6 RPC");
-        assert!(format!("{error}").contains("only on a chain with a V6 deployment"), "{error}");
+        let error = resolve("0x5555555555555555555555555555555555555555", 10).await.expect_err("no protocol RPC");
+        assert!(format!("{error}").contains("only on a chain with a protocol deployment"), "{error}");
     }
 }

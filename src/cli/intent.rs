@@ -2,17 +2,18 @@
 // Exports: IntentCommands.
 // Deps: clap derive macros, crate::tokens for the published chain-selector copy.
 
-use crate::tokens::{CHAIN_ID_HELP, V6_CHAINS_NOTE};
+use crate::tokens::{CHAIN_ID_HELP, PROTOCOL_CHAINS_NOTE};
+use crate::service::submit::EXIT_STATUS_HELP;
 use clap::Subcommand;
 
 #[derive(Subcommand)]
 pub enum IntentCommands {
-    /// Preview an unsigned intent and authorization, or sign and announce with --allow-trade.
-    #[command(after_help = V6_CHAINS_NOTE)]
+    /// Preview an unsigned intent, or sign and announce with --allow-trade.
+    #[command(after_help = format!("{PROTOCOL_CHAINS_NOTE}\n\n{EXIT_STATUS_HELP}"))]
     Place {
         #[arg(short, long = "chainid", help = CHAIN_ID_HELP)]
         chain_id: String,
-        /// Owner wallet whose User Proxy authorizes the agent to place the intent
+        /// Owner wallet; on Ethereum the signer must be this owner, with a deployed V7 proxy
         #[arg(long)]
         proxy_owner: String,
         /// Input token symbol or raw address; a raw address must answer decimals() on that chain
@@ -38,30 +39,37 @@ pub enum IntentCommands {
         #[arg(long)]
         duration_secs: Option<u64>,
         /// Seconds from now for the agent authorization deadline. Defaults to the end of the
-        /// intent window; a value that lands before the window closes is refused with both
+        /// intent window on V6; unavailable for Ethereum owner intents. A shorter deadline is refused with both
         /// numbers named.
         #[arg(long)]
         deadline_secs: Option<u64>,
         /// Have the AgentSwap relay publish the signed intent, to the off-chain stream or with an
-        /// on-chain announce; it always posts to https://app.agentswap.co, not to --url. Mutually exclusive with --self-submit, and a
-        /// live placement needs exactly one of the two.
+        /// on-chain announce; it always posts to https://app.agentswap.co, not to --url. Exclusive with
+        /// --self-submit and --broadcast; a live placement needs exactly one submission mode.
+        /// Unavailable on Ethereum.
         #[arg(long)]
         relay: bool,
-        /// Broadcast IntentSettlerV3.announce yourself from the --key-file wallet, which pays the
-        /// gas, and wait a bounded time for the receipt. Mutually exclusive with --relay. Exits 3
+        /// Send IntentSettlerV3.announce yourself from the --key-file wallet, which pays the
+        /// gas, and wait a bounded time for the receipt. Exclusive with --relay and --broadcast. Exits 3
         /// when the announce reverts and 4 when it was sent but no receipt was read; both print
         /// its hash and status.
         #[arg(long)]
         self_submit: bool,
-        /// Return the unsigned intent, authorization and digest after on-chain hash parity checks.
-        /// Never sign, create an envelope, relay or broadcast. Signature-based authorization
+        /// Publish the signed intent to the off-chain broadcast network under agentswap-v6.
+        /// Requires --allow-trade; exclusive with --relay and --self-submit.
+        /// Admission may be unknown on failure; re-running after an error signs a new intent
+        /// and may duplicate a still-active intent.
+        #[arg(long)]
+        broadcast: bool,
+        /// Return the unsigned intent and digest after on-chain hash parity checks; V6 includes authorization.
+        /// Never sign, create an envelope, relay, publish or send a transaction. Signature-based authorization
         /// validation runs only on the live path. Forced on unless --allow-trade is set.
         #[arg(long)]
         dry_run: bool,
     },
     /// List intents by owner from the intent index, including intents published only to the
     /// off-chain stream; by agent, or when the index does not answer, from IntentAnnounced logs
-    #[command(after_help = V6_CHAINS_NOTE)]
+    #[command(after_help = PROTOCOL_CHAINS_NOTE)]
     List {
         #[arg(short, long = "chainid", help = CHAIN_ID_HELP)]
         chain_id: String,
@@ -72,13 +80,13 @@ pub enum IntentCommands {
         #[arg(long, conflicts_with = "owner", required_unless_present = "owner")]
         agent: Option<String>,
         /// Blocks scanned for IntentAnnounced events when logs are read; defaults to 200,000, or
-        /// 9,000 on BNB Smart Chain with the built-in public RPC
+        /// 9,000 on Ethereum or BNB Smart Chain with the built-in public RPC
         #[arg(long)]
         lookback_blocks: Option<u64>,
     },
     /// Inspect an intent by bytes32 id: the intent index first, so intents published only to the
     /// off-chain stream resolve, then IntentAnnounced logs, then the settler's filled or cancelled state
-    #[command(after_help = V6_CHAINS_NOTE)]
+    #[command(after_help = PROTOCOL_CHAINS_NOTE)]
     Status {
         #[arg(short, long = "chainid", help = CHAIN_ID_HELP)]
         chain_id: String,
@@ -86,7 +94,7 @@ pub enum IntentCommands {
         #[arg(long)]
         id: String,
         /// Blocks scanned for the IntentAnnounced event when the index does not hold the intent;
-        /// defaults to 200,000, or 9,000 on BNB Smart Chain with the built-in public RPC
+        /// defaults to 200,000, or 9,000 on Ethereum or BNB Smart Chain with the built-in public RPC
         #[arg(long)]
         lookback_blocks: Option<u64>,
     },

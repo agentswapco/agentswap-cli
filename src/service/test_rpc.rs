@@ -1,5 +1,5 @@
 // Scripted JSON-RPC server for service tests: each request body goes to a handler that returns
-// the reply body, or None to close the connection unanswered.
+// the reply body (optionally with an HTTP status), or None to close the connection unanswered.
 // Exports: TestRpc, ok, failure.
 // Deps: std TCP/thread primitives, serde_json.
 
@@ -19,6 +19,10 @@ pub struct TestRpc {
 
 impl TestRpc {
     pub fn start(mut handler: impl FnMut(&Value) -> Option<Value> + Send + 'static) -> Self {
+        Self::with_status(move |body| handler(body).map(|reply| (200, reply)))
+    }
+
+    pub fn with_status(mut handler: impl FnMut(&Value) -> Option<(u16, Value)> + Send + 'static) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/KEYPATH?key=SECRET", listener.local_addr().unwrap());
         let methods = Arc::new(Mutex::new(Vec::new()));
@@ -30,9 +34,9 @@ impl TestRpc {
                 let mut stream = stream.unwrap();
                 let body = read_body(&mut stream);
                 seen.lock().unwrap().push(body["method"].as_str().unwrap_or_default().to_string());
-                if let Some(reply) = handler(&body) {
+                if let Some((status, reply)) = handler(&body) {
                     let text = reply.to_string();
-                    let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len());
+                    let _ = write!(stream, "HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len());
                 }
             }
         });

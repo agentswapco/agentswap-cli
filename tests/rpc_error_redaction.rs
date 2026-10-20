@@ -46,6 +46,6 @@ fn token_lookup_errors_in_quote_and_batch_quote_json_keep_only_the_rpc_host() {
     let pair = format!("{token}/WETH");
     let batch = run(&["--json", "batch-quote", "--chainid", "8453", "--amount", "1", &pair]);
     let stdout = String::from_utf8_lossy(&batch.stdout);
-    assert!(stdout.contains("does not answer decimals()"), "precondition: the pair failed on the RPC: {stdout}");
+    assert!(stdout.contains("failed to read RPC chain id"), "precondition: the pair failed on the RPC: {stdout}");
     assert_redacted(&batch);
 }

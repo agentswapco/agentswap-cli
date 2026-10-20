@@ -61,11 +61,12 @@ fn print_place(result: &intent::PlaceOutcome) {
     table.add_row(vec!["Dry Run", &result.dry_run.to_string()]);
     table.add_row(vec!["Intent ID", result.id.as_str()]);
     table.add_row(vec!["Order", &format!("{} -> {} amount={} out={}..{}", result.order.token_in, result.order.token_out, result.order.amount_in, result.order.start_amount_out, result.order.end_amount_out)]);
-    table.add_row(vec!["Agent", result.authorization.agent.as_str()]);
+    if let Some(auth) = &result.authorization { table.add_row(vec!["Agent", auth.agent.as_str()]); }
     if let Some(envelope) = &result.envelope { table.add_row(vec!["Envelope", envelope.as_str()]); }
     table.add_row(vec!["Digest", result.digest.as_str()]);
     if let Some(signature) = &result.signature { table.add_row(vec!["Signature", signature.as_str()]); }
     if let Some(relay) = &result.relay { table.add_row(vec!["Relay", &relay.to_string()]); }
+    if let Some(broadcast) = &result.broadcast { table.add_row(vec!["Broadcast", &broadcast.to_string()]); }
     if let Some(tx_hash) = &result.tx_hash {
         table.add_row(vec!["Tx Hash", tx_hash.as_str()]);
         crate::display::add_tx_status_rows(&mut table, result.tx_status, result.tx_error.as_deref());

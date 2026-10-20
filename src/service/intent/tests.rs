@@ -4,7 +4,7 @@
 
 use super::*;
 
-fn input(from: &str, amount: &str) -> PlaceInput {
+pub(super) fn input(from: &str, amount: &str) -> PlaceInput {
     PlaceInput {
         chain_id: "base".to_string(),
         proxy_owner: format!("{:?}", Address::ZERO),
@@ -18,6 +18,7 @@ fn input(from: &str, amount: &str) -> PlaceInput {
         deadline_secs: None,
         relay: false,
         self_submit: false,
+        broadcast: false,
         dry_run: true,
         max_amount: None,
     }
@@ -111,8 +112,8 @@ fn a_recorded_announce_keeps_its_hash_and_only_a_confirmed_one_succeeds() {
     };
     let mut outcome = PlaceOutcome {
         dry_run: false, chain_id: 8453, order: order_types::dto_from_order(&order), id: String::new(),
-        authorization: order_types::dto_from_authorization(&auth), envelope: None, digest: String::new(),
-        signature: None, relay: None, tx_hash: None, tx_status: None, tx_error: None,
+        authorization: Some(order_types::dto_from_authorization(&auth)), envelope: None, digest: String::new(),
+        signature: None, relay: None, broadcast: None, tx_hash: None, tx_status: None, tx_error: None,
         tx_explorer_url: None,
     };
     assert!(outcome.not_confirmed().is_none());
@@ -129,7 +130,7 @@ fn a_recorded_announce_keeps_its_hash_and_only_a_confirmed_one_succeeds() {
     assert!(serde_json::to_value(&outcome).unwrap().get("tx_error").is_none());
 }
 
-fn build_order_for_record() -> Order {
+pub(super) fn build_order_for_record() -> Order {
     Order {
         owner: Address::ZERO, recipient: Address::ZERO, tokenIn: Address::ZERO, amountIn: U256::from(1),
         tokenOut: Address::ZERO, startAmountOut: U256::from(2), endAmountOut: U256::from(1),

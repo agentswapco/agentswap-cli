@@ -78,6 +78,7 @@ pub async fn execute_trade(
     allow_trade: bool,
     wait: Wait,
 ) -> Result<TradeOutcome> {
+    let config = evm::agent_chain_config(&input.chain_id)?;
     let mut input = input;
     validate_input_amounts(&input)?;
     if input.mode != "agent-order" {
@@ -85,8 +86,7 @@ pub async fn execute_trade(
     }
     input.dry_run |= !allow_trade;
     let quote_out = quote::quote(client, quote_input(&input)).await?;
-    let config = evm::chain_config(&input.chain_id)?;
-    let provider = evm::read_provider(&evm::rpc_url(config))?;
+    let provider = evm::read_provider_checked(&evm::rpc_url(config), config.id).await?;
     let proxy_address = order_types::parse_address(&input.proxy)?;
     let proxy = UserProxyV6::new(proxy_address, provider.clone());
     let policy = proxy.policyOf(signer.address()).call().await?;

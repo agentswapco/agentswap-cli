@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 pub struct PlaceInput {
     #[schemars(description = CHAIN_ID_HELP)]
     pub chain_id: String,
-    /// Owner wallet whose User Proxy authorizes the agent to place the intent.
+    /// Owner wallet; Ethereum requires this owner as signer and a deployed V7 proxy.
     pub proxy_owner: String,
     pub from: String,
     pub to: String,
@@ -31,14 +31,17 @@ pub struct PlaceInput {
     pub duration_secs: Option<u64>,
     #[serde(default)]
     /// Seconds from now for the agent authorization deadline. Defaults to the end of the intent
-    /// window; a value that lands before the window closes is refused.
+    /// window; a value that lands before the window closes is refused. Unavailable on Ethereum.
     pub deadline_secs: Option<u64>,
     #[serde(default)]
     pub relay: bool,
     #[serde(default)]
     pub self_submit: bool,
     #[serde(default)]
-    /// Return an unsigned intent and authorization with digest and on-chain parity checks.
+    /// Publish off chain under agentswap-v6; exclusive with relay and self_submit.
+    pub broadcast: bool,
+    #[serde(default)]
+    /// Return an unsigned intent and digest with on-chain parity checks; V6 includes authorization.
     /// Forced without --allow-trade; produces no signature or authorization envelope.
     pub dry_run: bool,
     #[serde(default)]
@@ -52,13 +55,16 @@ pub struct PlaceOutcome {
     pub chain_id: u64,
     pub order: order_types::OrderDto,
     pub id: String,
-    pub authorization: order_types::IntentAuthorizationDto,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub authorization: Option<order_types::IntentAuthorizationDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub envelope: Option<String>,
     pub digest: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signature: Option<String>,
     pub relay: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub broadcast: Option<serde_json::Value>,
     /// Hash of the self-submitted announce transaction, set as soon as it was sent.
     pub tx_hash: Option<String>,
     /// Receipt outcome of the self-submitted announce: confirmed, reverted, or unknown when no

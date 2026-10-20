@@ -23,7 +23,7 @@ async fn deployed_digest_parity() {
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(evm::chain_config("base").expect("base config").settler);
-    let provider = evm::read_provider(&rpc).expect("parity RPC");
+    let provider = evm::read_provider_checked(&rpc, chain_id).await.expect("parity RPC");
     let factory_proxy = UserProxyFactoryV6::new(
         evm::chain_config("base").expect("base config").factory,
         provider.clone(),

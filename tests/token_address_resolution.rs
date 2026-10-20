@@ -54,14 +54,14 @@ fn raw_addresses_on_v6_chains_without_a_registry_are_read_on_chain() {
             let (code, stderr) = run(&args);
             assert_eq!(code, 1, "{command} on {chain}: {stderr}");
             assert!(!stderr.contains("unknown token"), "{command} on {chain} refused the address: {stderr}");
-            assert!(stderr.contains("does not answer decimals()"), "{command} on {chain}: {stderr}");
+            assert!(stderr.contains("failed to read RPC chain id"), "{command} on {chain}: {stderr}");
         }
     }
 }
 
 #[test]
-fn a_raw_address_outside_the_registry_on_a_chain_without_v6_is_refused_before_any_request() {
-    let (code, stderr) = run(&["quote", "--chainid", "1", "--from", CASES[0].1, "--to", "WETH", "--amount", "1"]);
+fn a_raw_address_outside_the_registry_on_a_chain_without_protocol_is_refused_before_any_request() {
+    let (code, stderr) = run(&["quote", "--chainid", "10", "--from", CASES[0].1, "--to", "WETH", "--amount", "1"]);
     assert_eq!(code, 1, "{stderr}");
-    assert!(stderr.contains("only on a chain with a V6 deployment"), "{stderr}");
+    assert!(stderr.contains("only on a chain with a protocol deployment"), "{stderr}");
 }

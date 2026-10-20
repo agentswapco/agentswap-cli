@@ -20,11 +20,11 @@ pub(super) struct Fixture {
 }
 
 impl Fixture {
-    pub fn start() -> Self {
-        Self::with_bad_digest(None)
+    pub fn start(chain_id: u64) -> Self {
+        Self::with_bad_digest(None, chain_id)
     }
 
-    pub fn with_bad_digest(bad_digest: Option<[u8; 4]>) -> Self {
+    pub fn with_bad_digest(bad_digest: Option<[u8; 4]>, chain_id: u64) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("fixture listener");
         let url = format!("http://{}", listener.local_addr().unwrap());
         let calls = Arc::new(Mutex::new(Vec::new()));
@@ -33,7 +33,7 @@ impl Fixture {
         let worker = std::thread::spawn(move || {
             for stream in listener.incoming() {
                 if stopped.load(Ordering::SeqCst) { break; }
-                serve(stream.expect("fixture connection"), &recorded, bad_digest);
+                serve(stream.expect("fixture connection"), &recorded, bad_digest, chain_id);
             }
         });
         Self { url, calls, stop, worker: Some(worker) }
@@ -48,7 +48,7 @@ impl Drop for Fixture {
     }
 }
 
-fn serve(mut stream: TcpStream, calls: &Mutex<Vec<String>>, bad_digest: Option<[u8; 4]>) {
+fn serve(mut stream: TcpStream, calls: &Mutex<Vec<String>>, bad_digest: Option<[u8; 4]>, chain_id: u64) {
     stream.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
     let mut reader = BufReader::new(&mut stream);
     let mut first = String::new();
@@ -66,16 +66,19 @@ fn serve(mut stream: TcpStream, calls: &Mutex<Vec<String>>, bad_digest: Option<[
     let mut body = vec![0; length];
     reader.read_exact(&mut body).unwrap();
     let body: Value = serde_json::from_slice(&body).unwrap();
-    let result = response(path, &body, calls, bad_digest).to_string();
+    let result = response(path, &body, calls, bad_digest, chain_id).to_string();
     write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{result}", result.len()).unwrap();
 }
 
-fn response(path: &str, body: &Value, calls: &Mutex<Vec<String>>, bad_digest: Option<[u8; 4]>) -> Value {
+fn response(path: &str, body: &Value, calls: &Mutex<Vec<String>>, bad_digest: Option<[u8; 4]>, chain_id: u64) -> Value {
     calls.lock().unwrap().push(path.to_string());
     if path == crate::routes::QUOTE {
         return json!({"router": format!("{:?}", Address::repeat_byte(3)), "output": "1000", "calldata": "0x1234"});
     }
     if path == crate::routes::INTENT_ANNOUNCE { return json!({"accepted": true}); }
+    if body["method"] == "eth_chainId" {
+        return json!({"jsonrpc": "2.0", "id": body["id"], "result": format!("0x{chain_id:x}")});
+    }
     if body["method"] == "eth_blockNumber" {
         return json!({"jsonrpc": "2.0", "id": body["id"], "result": "0x3d090"});
     }

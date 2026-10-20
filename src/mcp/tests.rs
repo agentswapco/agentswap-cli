@@ -7,6 +7,33 @@ use alloy::primitives::{Address, B256, Signature};
 use async_trait::async_trait;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[tokio::test]
+async fn ethereum_v7_trade_and_policy_refuse_before_transport_or_signing() {
+    let signer = Arc::new(CountingSigner { calls: AtomicUsize::new(0) });
+    let server = AgentSwapMcp::new(Config {
+        client: Client::new("http://127.0.0.1:1", None),
+        intent_client: Client::new("http://127.0.0.1:1", None),
+        signer: Some(signer.clone()), allow_trade: true, trade_max_amount: None,
+    });
+    for chain in ["1", "ethereum", "mainnet"] {
+        for dry_run in [false, true] {
+            let input = serde_json::from_value(serde_json::json!({
+                "chain_id": chain, "from": "USDC", "to": "WETH", "amount": "1",
+                "min_out": "1", "proxy": format!("{:?}", Address::ZERO),
+                "dry_run": dry_run, "self_submit": true
+            })).unwrap();
+            let error = server.trade(Parameters(input)).await.err().expect("Ethereum agents unavailable");
+            assert!(error.contains("agent delegation is unavailable on Ethereum (1)"), "{error}");
+        }
+        let error = server.policy(Parameters(intent::PolicyInput {
+            chain_id: chain.into(), owner: format!("{:?}", Address::ZERO),
+            agent: format!("{:?}", Address::ZERO), lookback_blocks: None, tokens: vec![],
+        })).await.err().expect("Ethereum policy unavailable");
+        assert!(error.contains("agent delegation is unavailable on Ethereum (1)"), "{error}");
+    }
+    assert_eq!(signer.calls.load(Ordering::SeqCst), 0);
+}
+
 #[test]
 fn trade_mcp_schema_is_unchanged_by_internal_verification() {
     let client = Client::new("http://127.0.0.1:1", None);
@@ -34,7 +61,7 @@ fn arc_is_in_the_mcp_v6_chain_description() {
     for name in ["trade", "intent_place", "intent_list", "intent_status", "policy"] {
         let tool = tools.iter().find(|tool| tool.name == name).unwrap();
         let description = tool.description.as_deref().unwrap();
-        assert!(description.contains(crate::tokens::V6_CHAINS_NOTE), "{name}");
+        assert!(description.contains(crate::tokens::PROTOCOL_CHAINS_NOTE), "{name}");
         assert!(description.contains("Arc (5042)"), "{name}");
     }
 }
@@ -50,7 +77,7 @@ fn arc_testnet_is_in_the_mcp_v6_chain_description() {
     for name in ["trade", "intent_place", "intent_list", "intent_status", "policy"] {
         let tool = tools.iter().find(|tool| tool.name == name).unwrap();
         let description = tool.description.as_deref().unwrap();
-        assert!(description.contains(crate::tokens::V6_CHAINS_NOTE), "{name}");
+        assert!(description.contains(crate::tokens::PROTOCOL_CHAINS_NOTE), "{name}");
         assert!(description.contains("Arc Testnet (5042002)"), "{name}");
     }
 }

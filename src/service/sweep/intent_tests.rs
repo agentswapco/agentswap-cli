@@ -23,6 +23,7 @@ pub(super) fn rpc(mask: u8, status: &'static str) -> TestRpc {
 pub(super) fn rpc_sharing(mask: u8, status: &'static str, orders: Arc<std::sync::Mutex<Vec<order_types::Order>>>) -> TestRpc {
     TestRpc::start(move |body| {
         let result = match body["method"].as_str().unwrap() {
+            "eth_chainId" => json!("0x2105"),
             "eth_getBlockByNumber" => {
                 let mut block = serde_json::to_value(alloy::rpc::types::Block::<alloy::rpc::types::Transaction>::default()).unwrap();
                 block["timestamp"] = json!("0x64"); block

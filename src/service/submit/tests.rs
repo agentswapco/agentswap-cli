@@ -199,9 +199,15 @@ fn the_exit_status_help_names_every_status_the_code_returns() {
     for status in [0, 1, 2, EXIT_REVERTED, EXIT_UNKNOWN] {
         assert!(EXIT_STATUS_HELP.contains(&format!(" {status} ")), "{status}");
     }
+    assert!(EXIT_STATUS_HELP.contains("A --broadcast error also exits 1"));
+    assert!(EXIT_STATUS_HELP.contains("GET /v1/intents with owner and chain_ids"));
+    assert!(EXIT_STATUS_HELP.contains("re-running after an error signs a new intent"));
     use clap::CommandFactory;
     let help = crate::cli::Cli::command().render_long_help().to_string();
     assert!(help.contains(EXIT_STATUS_HELP), "{help}");
+    let mut command = crate::cli::Cli::command();
+    let place = command.find_subcommand_mut("intent").unwrap().find_subcommand_mut("place").unwrap();
+    assert!(place.render_long_help().to_string().contains(EXIT_STATUS_HELP));
 }
 
 const REFUSED: [&str; 8] = [

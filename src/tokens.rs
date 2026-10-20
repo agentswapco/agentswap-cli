@@ -1,5 +1,5 @@
 // Token resolution and amount-format helpers for the AgentSwap CLI.
-// Exports: CHAIN_ID_HELP, V6_CHAINS_NOTE, unknown_chain_id, resolve_token, address_to_symbol,
+// Exports: CHAIN_ID_HELP, PROTOCOL_CHAINS_NOTE, unknown_chain_id, resolve_token, address_to_symbol,
 // format_amount, chain_name_to_id, chain_id_to_name, chain_id_to_short.
 // Deps: tokens::registry for static token metadata.
 mod registry;
@@ -11,9 +11,9 @@ pub const HOLDINGS_CHAINS_NOTE: &str = "Portfolio, grant links and batch-sell su
 /// input-schema field and runtime error that names a chain refers to this instead of pasting it.
 pub const CHAIN_ID_HELP: &str = "Chain ID such as 8453; known aliases such as base are also accepted.";
 
-/// The chains carrying a V6 deployment, stated on every command that needs one. An alias that
-/// resolves to a chain without one is accepted by the quote commands and refused by these.
-pub const V6_CHAINS_NOTE: &str = "V6 intents, policy and trade are available on Base (8453), Arbitrum One (42161), BNB Smart Chain (56), Robinhood Chain (4663), Arc (5042) and Arc Testnet (5042002) only; an alias that resolves to another chain is refused by those commands.";
+/// Protocol availability, shared by command help and MCP descriptions.
+/// Ethereum supports owner intents; delegated agent commands remain on V6 chains.
+pub const PROTOCOL_CHAINS_NOTE: &str = "Intents are available on Ethereum (1), Base (8453), Arbitrum One (42161), BNB Smart Chain (56), Robinhood Chain (4663), Arc (5042) and Arc Testnet (5042002). Ethereum uses V7 owner intents for swaps, with self-paid submission or broadcast and no sponsored relay; agent delegation is unavailable on Ethereum (1); trade and policy refuse chain 1. Other supported chains use V6.";
 
 /// The one published error for a chain selector that named no chain.
 pub fn unknown_chain_id(value: &str) -> String {
@@ -67,6 +67,7 @@ pub fn chain_id_to_short(chain_id: u64) -> &'static str {
 
 pub fn chain_id_to_explorer(chain_id: u64) -> Option<&'static str> {
     match chain_id {
+        1 => Some("https://etherscan.io"),
         5042 => Some("https://explorer.arc.io"),
         5042002 => Some("https://testnet.arcscan.app"),
         _ => None,

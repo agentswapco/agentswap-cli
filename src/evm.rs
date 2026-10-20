@@ -1,4 +1,4 @@
-// RPC/provider helpers for V6 reads and for signing a transaction before it is broadcast.
+// Per-chain protocol configuration and RPC helpers for reads and signed transactions.
 // Exports: chain_config, rpc_url, read_provider, sign_transaction.
 // Deps: alloy providers/network, crate::signer and crate::tokens.
 
@@ -12,6 +12,9 @@ use alloy::signers::Error as SignerError;
 use eyre::{eyre, Result};
 use std::sync::Arc;
 
+mod events;
+pub use events::query as event_query;
+
 #[derive(Debug, Clone, Copy)]
 pub struct ChainConfig {
     pub id: u64,
@@ -22,28 +25,43 @@ pub struct ChainConfig {
     pub lens: Address,
 }
 
-// V6: one address set on Base 8453, Arbitrum 42161, BSC 56, Robinhood 4663, Arc 5042 and Arc Testnet 5042002.
-const FACTORY: Address = alloy::primitives::address!("0xc1660e4BbC825f8367dA92b60dccc17E4E10bc26");
-const SETTLER: Address = alloy::primitives::address!("0x2dd81c4fD1FC38b009Ab10D5C9b1f01Ca51cE462");
-const INTENT_GENERATION: &str = "v6";
-const LENS: Address = alloy::primitives::address!("0x3AFfAafAF3Ec0A8A535723CBf0891482680F30C3");
 const EVENT_LOOKBACK_BLOCKS: u64 = 200_000;
-const BSC_DEFAULT_EVENT_LOOKBACK_BLOCKS: u64 = 9_000;
+const PUBLIC_DEFAULT_EVENT_LOOKBACK_BLOCKS: u64 = 9_000;
 pub const EVENT_CHUNK_SIZE: u64 = 5_000;
 
 pub fn chain_config(chain_id: &str) -> Result<ChainConfig> {
     let id = crate::tokens::chain_name_to_id(chain_id)
         .ok_or_else(|| eyre!("{}", crate::tokens::unknown_chain_id(chain_id)))?;
     let rpc = match id {
+        1 => "https://ethereum-rpc.publicnode.com",
         8453 => "https://mainnet.base.org",
         42161 => "https://arb1.arbitrum.io/rpc",
         56 => "https://bsc-rpc.publicnode.com",
         4663 => "https://rpc.mainnet.chain.robinhood.com",
         5042 => "https://rpc.mainnet.arc.io",
         5042002 => "https://rpc.testnet.arc.io",
-        _ => return Err(eyre!("V6 intent protocol is unavailable on chain id {id}")),
+        _ => return Err(eyre!("intent protocol is unavailable on chain id {id}")),
     };
-    Ok(ChainConfig { id, rpc, factory: FACTORY, settler: SETTLER, generation: INTENT_GENERATION, lens: LENS })
+    let (generation, factory, settler, lens) = match id {
+        1 => ("v7",
+            alloy::primitives::address!("0x121e3622C1a8D26DDa7E84c812607802BfFD23d1"),
+            alloy::primitives::address!("0xB522a73B93D0F567bBCa1b53351e38358C648bC6"),
+            alloy::primitives::address!("0x120b028Eeb7c8FB5fed2519cEBFa7e8F5A526FB4")),
+        8453 | 42161 | 56 | 4663 | 5042 | 5042002 => ("v6",
+            alloy::primitives::address!("0xc1660e4BbC825f8367dA92b60dccc17E4E10bc26"),
+            alloy::primitives::address!("0x2dd81c4fD1FC38b009Ab10D5C9b1f01Ca51cE462"),
+            alloy::primitives::address!("0x3AFfAafAF3Ec0A8A535723CBf0891482680F30C3")),
+        _ => return Err(eyre!("intent protocol is unavailable on chain id {id}")),
+    };
+    Ok(ChainConfig { id, rpc, factory, settler, generation, lens })
+}
+
+pub fn agent_chain_config(chain_id: &str) -> Result<ChainConfig> {
+    let config = chain_config(chain_id)?;
+    if config.id == 1 {
+        return Err(eyre!("agent delegation is unavailable on Ethereum (1); trade and policy refuse chain 1; use intents for swaps"));
+    }
+    Ok(config)
 }
 
 pub fn wrapped_native(chain: u64) -> Option<Address> {
@@ -65,12 +83,23 @@ pub fn read_provider(url: &str) -> Result<DynProvider> {
     Ok(ProviderBuilder::new().connect_http(url).erased())
 }
 
+/// A read provider whose RPC answers `expected_chain_id`; an override URL for another chain is refused.
+pub async fn read_provider_checked(url: &str, expected_chain_id: u64) -> Result<DynProvider> {
+    let provider = read_provider(url)?;
+    let actual = provider.get_chain_id().await
+        .map_err(|error| eyre!("failed to read RPC chain id: {error}"))?;
+    if actual != expected_chain_id {
+        return Err(eyre!("RPC chain id {actual} does not match requested chain id {expected_chain_id}"));
+    }
+    Ok(provider)
+}
+
 pub fn event_lookback_blocks(config: ChainConfig, override_blocks: Option<u64>) -> u64 {
     if let Some(blocks) = override_blocks {
         return blocks;
     }
-    if config.id == 56 && !has_rpc_override(config.id) {
-        return BSC_DEFAULT_EVENT_LOOKBACK_BLOCKS;
+    if matches!(config.id, 1 | 56) && !has_rpc_override(config.id) {
+        return PUBLIC_DEFAULT_EVENT_LOOKBACK_BLOCKS;
     }
     EVENT_LOOKBACK_BLOCKS
 }
@@ -90,7 +119,7 @@ pub fn event_query_error(
     let lower = message.to_ascii_lowercase();
     if lower.contains("limit exceeded") || lower.contains("archive") {
         return eyre!(
-            "eth_getLogs refused on {} for block span {}..={}; set AGENTSWAP_RPC_URL_{} (or AGENTSWAP_RPC_URL) to a keyed RPC endpoint",
+            "eth_getLogs refused by the RPC backend on {} while reading blocks {}..={}; access or quota restrictions may apply; set AGENTSWAP_RPC_URL_{} (or AGENTSWAP_RPC_URL) to a keyed RPC endpoint",
             crate::tokens::chain_id_to_name(config.id),
             from_block,
             to_block,
@@ -180,6 +209,53 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ethereum_rpc_overrides_and_public_lookback_are_respected() {
+        if let Ok(case) = std::env::var("ETHEREUM_RPC_TEST_CASE") {
+            let config = chain_config("1").unwrap();
+            let (url, blocks) = match case.as_str() {
+                "chain" => ("http://127.0.0.1:1", 200_000),
+                "global" => ("http://127.0.0.1:2", 200_000),
+                _ => ("https://ethereum-rpc.publicnode.com", 9_000),
+            };
+            assert_eq!(rpc_url(config), url);
+            assert_eq!(event_lookback_blocks(config, None), blocks);
+            assert_eq!(event_lookback_blocks(config, Some(42)), 42);
+            assert_eq!(agent_chain_config("8453").unwrap().generation, "v6");
+            assert!(agent_chain_config("1").is_err());
+            return;
+        }
+        for case in ["public", "global", "chain"] {
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            command.args(["ethereum_rpc_overrides_and_public_lookback_are_respected", "--nocapture"])
+                .env("ETHEREUM_RPC_TEST_CASE", case)
+                .env_remove("AGENTSWAP_RPC_URL_1").env_remove("AGENTSWAP_RPC_URL");
+            if case != "public" { command.env("AGENTSWAP_RPC_URL", "http://127.0.0.1:2"); }
+            if case == "chain" { command.env("AGENTSWAP_RPC_URL_1", "http://127.0.0.1:1"); }
+            let output = command.output().unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+        }
+    }
+
+    #[test]
+    fn ethereum_v7_contracts_and_v6_chains_are_pinned() {
+        for alias in ["1", "ethereum", "eth", "mainnet"] {
+            let config = chain_config(alias).expect("Ethereum V7 config");
+            assert_eq!(config.id, 1);
+            assert_eq!(config.generation, "v7");
+            assert_eq!(config.factory, alloy::primitives::address!("0x121e3622C1a8D26DDa7E84c812607802BfFD23d1"));
+            assert_eq!(config.settler, alloy::primitives::address!("0xB522a73B93D0F567bBCa1b53351e38358C648bC6"));
+            assert_eq!(config.lens, alloy::primitives::address!("0x120b028Eeb7c8FB5fed2519cEBFa7e8F5A526FB4"));
+        }
+        for id in ["8453", "42161", "56", "4663", "5042", "5042002"] {
+            let config = chain_config(id).unwrap();
+            assert_eq!(config.generation, "v6");
+            assert_eq!(config.factory, alloy::primitives::address!("0xc1660e4BbC825f8367dA92b60dccc17E4E10bc26"));
+            assert_eq!(config.settler, alloy::primitives::address!("0x2dd81c4fD1FC38b009Ab10D5C9b1f01Ca51cE462"));
+            assert_eq!(config.lens, alloy::primitives::address!("0x3AFfAafAF3Ec0A8A535723CBf0891482680F30C3"));
+        }
+    }
+
+    #[test]
     fn arc_rpc_uses_the_shared_v6_contracts() {
         for alias in ["arc", "arc-mainnet", "5042"] {
             let arc = chain_config(alias).expect("Arc config");
@@ -217,7 +293,7 @@ mod tests {
 
     #[test]
     fn resolved_chain_without_v6_deployment_reports_unavailability() {
-        let error = chain_config("1").expect_err("Ethereum resolves but has no V6 deployment");
-        assert_eq!(format!("{error}"), "V6 intent protocol is unavailable on chain id 1");
+        let error = chain_config("10").expect_err("Optimism resolves but has no deployment");
+        assert_eq!(format!("{error}"), "intent protocol is unavailable on chain id 10");
     }
 }

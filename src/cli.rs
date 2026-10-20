@@ -3,7 +3,7 @@
 // Deps: clap derive macros, crate::tokens for the published chain-selector copy, the exit statuses.
 
 use crate::service::submit::EXIT_STATUS_HELP;
-use crate::tokens::{CHAIN_ID_HELP, V6_CHAINS_NOTE};
+use crate::tokens::{CHAIN_ID_HELP, PROTOCOL_CHAINS_NOTE};
 use clap::{Parser, Subcommand};
 
 mod intent;
@@ -132,11 +132,11 @@ pub enum Commands {
         #[arg(short, long = "chainid", help = CHAIN_ID_HELP)]
         chain_id: String,
         /// Input token symbol or raw address; a raw address outside the built-in registry must
-        /// answer decimals() on that chain and is accepted only on the chains `trade` supports
+        /// answer decimals() on that chain and is accepted only on protocol chains, including Ethereum
         #[arg(short, long)]
         from: String,
         /// Output token symbol or raw address; a raw address outside the built-in registry must
-        /// answer decimals() on that chain and is accepted only on the chains `trade` supports
+        /// answer decimals() on that chain and is accepted only on protocol chains, including Ethereum
         #[arg(short, long)]
         to: String,
         /// Unsigned decimal amount in the input token's smallest unit.
@@ -201,13 +201,13 @@ pub enum Commands {
     /// Run an MCP server over stdio exposing fourteen tools: quote, batch_quote, tokens, pools, trade, intent_place,
     /// intent_list, intent_status, policy, portfolio, grant_link, batch_sell_plan, batch_sell_run and batch_sell_report
     Mcp,
-    /// Place, list, or inspect V6 open intents
+    /// Place, list, or inspect open intents
     Intent {
         #[command(subcommand)]
         command: IntentCommands,
     },
     /// Show the V6 policy and token budgets for an agent
-    #[command(after_help = V6_CHAINS_NOTE)]
+    #[command(after_help = PROTOCOL_CHAINS_NOTE)]
     Policy {
         #[arg(short, long = "chainid", help = CHAIN_ID_HELP)]
         chain_id: String,
@@ -230,7 +230,7 @@ pub enum Commands {
     /// A dry-run returns the quote, unsigned AgentOrder and digest, with no signature or signed
     /// calldata. It needs a reachable RPC and deployed proxy for policy generation and digest
     /// parity checks; those checks do not prove the trade would execute.
-    #[command(after_help = V6_CHAINS_NOTE)]
+    #[command(after_help = PROTOCOL_CHAINS_NOTE)]
     Trade {
         #[arg(short, long = "chainid", help = CHAIN_ID_HELP)]
         chain_id: String,

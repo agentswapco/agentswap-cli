@@ -36,7 +36,7 @@ fn run_case(name: &str, is_intent: bool, requested: bool, allowed: bool) {
         tokio::runtime::Runtime::new().unwrap().block_on(check_output(is_intent, requested, allowed));
         return;
     }
-    let fixture = Fixture::start();
+    let fixture = Fixture::start(8453);
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", &format!("mcp::dry_run_tests::{name}"), "--nocapture"])
         .env("AGENTSWAP_DRY_RUN_CASE", name)
@@ -105,7 +105,7 @@ fn intent_input(dry_run: bool) -> intent::PlaceInput {
         chain_id: "base".to_string(), proxy_owner: format!("{:?}", Address::repeat_byte(4)),
         from: "USDC".to_string(), to: "WETH".to_string(), amount: "1".to_string(),
         start_out: "2".to_string(), end_out: "1".to_string(), decay_secs: Some(1),
-        duration_secs: Some(1), deadline_secs: None, relay: true, self_submit: false, dry_run, max_amount: None,
+        duration_secs: Some(1), deadline_secs: None, relay: true, self_submit: false, broadcast: false, dry_run, max_amount: None,
     }
 }
 
@@ -155,7 +155,7 @@ fn run_rejection(name: &str, selector: [u8; 4], is_intent: bool, expected: &str)
         tokio::runtime::Runtime::new().unwrap().block_on(check_rejection(is_intent, expected));
         return;
     }
-    let fixture = Fixture::with_bad_digest(Some(selector));
+    let fixture = Fixture::with_bad_digest(Some(selector), 8453);
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", &format!("mcp::dry_run_tests::{name}"), "--nocapture"])
         .env("AGENTSWAP_DRY_RUN_CASE", name)

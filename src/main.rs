@@ -211,14 +211,14 @@ async fn run_cli(cli: Cli) -> Result<()> {
         Commands::Intent { command } => match command {
             IntentCommands::Place {
                 chain_id, proxy_owner, from, to, amount, start_out, end_out,
-                decay_secs, duration_secs, deadline_secs, relay, self_submit, dry_run,
+                decay_secs, duration_secs, deadline_secs, relay, self_submit, broadcast, dry_run,
             } => {
                 let signer = signer.ok_or_else(|| eyre::eyre!("intent place requires --key-file or AGENTSWAP_KEY_FILE"))?;
                 commands::intent::run_place(
                     &intent_relay_client,
                     service::intent::PlaceInput {
                         chain_id, proxy_owner, from, to, amount, start_out, end_out,
-                        decay_secs, duration_secs, deadline_secs, relay, self_submit, dry_run,
+                        decay_secs, duration_secs, deadline_secs, relay, self_submit, broadcast, dry_run,
                         max_amount: cli.trade_max_amount.clone(),
                     }, signer, cli.allow_trade, cli.json,
                 ).await
@@ -248,6 +248,7 @@ async fn run_cli(cli: Cli) -> Result<()> {
             self_submit,
             key_file,
         } => {
+            evm::agent_chain_config(&chain_id)?;
             let signer = signer_from_file(key_file.as_deref())?
                 .or(signer)
                 .ok_or_else(|| eyre::eyre!("trade requires --key-file or AGENTSWAP_KEY_FILE"))?;

@@ -94,6 +94,7 @@ sol! {
     contract IntentSettlerV3 {
         function announce(Order o, bytes auth) external;
         function orderHash(Order o) external pure returns (bytes32);
+        function orderDigest(Order o) external view returns (bytes32);
         function cancelled(bytes32 id) external view returns (bool);
         function filled(bytes32 id) external view returns (bool);
 

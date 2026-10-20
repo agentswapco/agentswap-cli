@@ -14,7 +14,7 @@ SRC=$(cd "$(dirname "$0")/../.." && pwd)
 WORK=$(mktemp -d)
 USDC=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913
 WETH=0x4200000000000000000000000000000000000006
-FACTORY=$(grep -o 'FACTORY: Address = alloy::primitives::address!("0x[0-9a-fA-F]*")' "$SRC/src/evm.rs" | grep -o '0x[0-9a-fA-F]*')
+FACTORY=$(python3 -c 'import pathlib,re,sys; s=pathlib.Path(sys.argv[1]).read_text(); print(re.search(r"8453 \| 42161 .*?address!\(\"(0x[0-9a-fA-F]+)", s, re.S).group(1))' "$SRC/src/evm.rs")
 APID=
 FAILED=0
 trap '[ -n "$APID" ] && kill $APID 2>/dev/null; rm -rf "$WORK"' EXIT

@@ -1,10 +1,12 @@
-// V6 intent placement, discovery, status, and policy service operations.
+// Per-chain intent placement, discovery, status, and V6 agent policy operations.
 // Exports: place, list, status, policy and their typed request/response models.
 // Deps: crate::{evm, order_types, service::submit, signer, tokens}, alloy RPC bindings, Client.
 
 use crate::client::Client;
 use crate::evm::{self, ChainConfig};
-use crate::service::submit::{self, Submission};
+use crate::service::submit;
+#[cfg(test)]
+use crate::service::submit::Submission;
 use crate::order_types::{self, Erc20Metadata, IntentAuthorization, IntentSettlerV3, Order, UserProxyFactoryV6, UserProxyV6, UserProxyV6Errors};
 use crate::signer::Signer;
 use crate::order_types::parse_raw_amount;
@@ -17,8 +19,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 mod indexed;
 mod models;
+mod owner;
 mod pace;
 mod read;
+mod submission;
 #[cfg(test)]
 mod tests;
 pub use models::{
@@ -49,14 +53,13 @@ pub async fn place(
 ) -> Result<PlaceOutcome> {
     validate_input_amounts(&input)?;
     let config = evm::chain_config(&input.chain_id)?;
+    submission::validate(config, &input, allow_trade)?;
+    if config.id == 1 {
+        return owner::place(announcer, input, signer, allow_trade, config).await;
+    }
     let owner = order_types::parse_address(&input.proxy_owner)?;
     let agent = signer.address();
-    let provider = evm::read_provider(&evm::rpc_url(config))?;
-    if input.relay && input.self_submit
-        || allow_trade && !input.dry_run && !input.relay && !input.self_submit
-    {
-        return Err(eyre!("choose exactly one of --relay or --self-submit"));
-    }
+    let provider = evm::read_provider_checked(&evm::rpc_url(config), config.id).await?;
     if let (true, Some(pacer)) = (input.relay && allow_trade && !input.dry_run, announcer.pacer) {
         pacer.admit().await;
     }
@@ -101,8 +104,8 @@ async fn finish_place(
     let mut outcome = PlaceOutcome {
         dry_run: input.dry_run, chain_id: config.id, order: order_types::dto_from_order(&order),
         id: format!("{:?}", order_types::order_id(&order)),
-        authorization: order_types::dto_from_authorization(&auth),
-        envelope: None, digest: format!("{digest:?}"), signature: None, relay: None, tx_hash: None,
+        authorization: Some(order_types::dto_from_authorization(&auth)),
+        envelope: None, digest: format!("{digest:?}"), signature: None, relay: None, broadcast: None, tx_hash: None,
         tx_status: None, tx_error: None, tx_explorer_url: None,
     };
     if outcome.dry_run {
@@ -117,33 +120,9 @@ async fn finish_place(
         .map_err(authorization_error)?;
     outcome.envelope = Some(hex_bytes(&envelope));
     outcome.signature = Some(format!("0x{}", hex::encode(sig.as_bytes())));
-    let (relay, submission) = announce_intent(announcer, &input, signer, config, &order, &envelope).await
+    submission::announce(announcer, &input, signer, config, &order, &envelope, &mut outcome).await
         .map_err(|error| PublishUnknown::classify(error, input.relay, &outcome))?;
-    outcome.relay = relay;
-    if let Some(submission) = submission { outcome.record(submission); }
     Ok(outcome)
-}
-
-async fn announce_intent(
-    announcer: Announcer<'_>,
-    input: &PlaceInput,
-    signer: Arc<dyn Signer>,
-    config: ChainConfig,
-    order: &Order,
-    envelope: &Bytes,
-) -> Result<(Option<serde_json::Value>, Option<Submission>)> {
-    if input.relay {
-        let body = announce_body(config, order, envelope);
-        let result = match announcer.pacer {
-            Some(pacer) => pacer.publish(announcer.relay, &body).await?,
-            None => announcer.relay.announce_intent(&body).await?,
-        };
-        return Ok((Some(result), None));
-    }
-    let call = IntentSettlerV3::announceCall { o: order.clone(), auth: envelope.clone() };
-    let rpc = evm::rpc_url(config);
-    let submission = submit::send(&rpc, signer, config.settler, call.abi_encode().into(), announcer.wait).await?;
-    Ok((None, Some(submission)))
 }
 
 fn announce_body(config: ChainConfig, order: &Order, envelope: &Bytes) -> serde_json::Value {
@@ -275,4 +254,4 @@ fn authorization_error(error: alloy::contract::Error) -> eyre::Report {
 
 fn now() -> Result<u64> { Ok(SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| eyre!("clock before unix epoch: {e}"))?.as_secs()) }
 fn random_nonce() -> Result<u64> { let mut bytes = [0u8; 8]; getrandom::fill(&mut bytes).map_err(|e| eyre!("failed to generate nonce: {e}"))?; Ok(u64::from_be_bytes(bytes)) }
-fn hex_bytes(value: &Bytes) -> String { format!("0x{}", hex::encode(value)) }
+fn hex_bytes(value: &[u8]) -> String { format!("0x{}", hex::encode(value)) }

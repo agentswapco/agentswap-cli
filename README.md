@@ -28,13 +28,14 @@ agentswap route-explain --hash 0xYourQuoteHash
 ```
 
 Replace `0xYourProxy` with your User Proxy address and `./private-key.txt` with the agent's signing
-key file; `--dry-run` returns an unsigned preview and never signs or broadcasts.
+key file; `--dry-run` returns an unsigned preview and never signs or sends transactions.
 
 Use `--chainid` with a numeric chain ID such as `8453`; known aliases such as `base`, `arb`,
 `bsc`, `robinhood` and `ethereum` are also accepted. Quotes, tokens and pools resolve any of
-them. Intents, policy and trade are deployed on Base (8453), Arbitrum One (42161), BNB Smart
-Chain (56) and Robinhood Chain (4663) only, and an alias that resolves to another chain is
-refused by those commands.
+them. Ethereum (1) supports swaps through V7 owner intents, plus quotes and token commands.
+Base (8453), Arbitrum One (42161), BNB Smart Chain (56), Robinhood Chain (4663), Arc (5042)
+and Arc Testnet (5042002) use V6. Agent delegation is unavailable on Ethereum (1):
+`trade` and `policy` refuse chain 1, including dry runs.
 
 BNB Smart Chain quotes come from the meta-aggregator and need the owner's V6 proxy as taker.
 Pass `--taker <0x>` to `quote` and `batch-quote`, or `taker` to MCP `quote` and `batch_quote`.
@@ -94,11 +95,18 @@ authorization digest by default. Its example parameters select chain 8453, a 100
 outputs at +100/-20 bps from the quote, a 300-second decay and a 600-second duration;
 `--live` enables signing and relaying and requires sufficient budget and on-chain authorization.
 
-V6 open intents are signed against the owner's V6 proxy and can be inspected before they are
-announced. A live `intent place` needs exactly one submission mode: `--relay` hands the signed
-intent to the AgentSwap relay, `--self-submit` broadcasts it from the `--key-file` wallet.
-`--dry-run` returns the unsigned intent, authorization and digest after on-chain hash parity
-checks, without signing, creating an envelope, relaying or broadcasting. Signature-based
+On V6 chains, intents use agent authorization signed against the owner's proxy. Ethereum
+intents require the owner's `--key-file` and a deployed V7 proxy; the owner signs the intent on
+the V7 settler domain. Ethereum does not use agent authorization or `--deadline-secs`.
+A live `intent place` needs `--allow-trade` and exactly one submission mode: `--relay` hands
+the signed intent to the sponsored relay, `--self-submit` sends it from the signing wallet,
+and `--broadcast` publishes it off chain to https://broadcast.intentscan.net under the
+`agentswap-v6` wire standard with the selected settler. Ethereum has no sponsored relay; use
+`--self-submit` or `--broadcast`. Broadcast does not pay for an on-chain announcement.
+`intent list` and `intent status` inspect on-chain announcements, so an off-chain-only intent
+is not visible there until announced on chain.
+`--dry-run` returns the unsigned intent and digest, plus authorization on V6 chains, after hash parity
+checks, without signing, creating an envelope, relaying, publishing or sending transactions. Signature-based
 authorization validation runs only on the live path. Use `intent list --owner <address>`
 and `intent status --id <bytes32>` to inspect them. Raw token addresses are accepted on supported
 chains, and every amount is given in the token's smallest unit.
@@ -106,6 +114,9 @@ chains, and every amount is given in the token's smallest unit.
 ```bash
 agentswap intent place --chainid 8453 --proxy-owner 0xOwner --from USDC --to WETH \
   --amount 1000000 --start-out 1000000000000000000 --end-out 900000000000000000 --dry-run
+agentswap --allow-trade --key-file ./owner-key.txt intent place --chainid 1 \
+  --proxy-owner 0xOwner --from USDC --to WETH --amount 1000000 \
+  --start-out 400000000000000 --end-out 300000000000000 --self-submit
 agentswap intent list --chainid 8453 --owner 0xOwner
 agentswap intent status --chainid 8453 --id 0xIntentId
 agentswap policy --chainid 8453 --owner 0xOwner --agent 0xAgent
@@ -118,12 +129,13 @@ protection floor. Every token amount input is an unsigned decimal integer in the
 unit; `--max-amount` bounds the raw input amount before signing or sending. A trade dry-run
 reads policy generation and verifies the AgentOrder digest against the chain, then returns the quote,
 unsigned AgentOrder and digest. Dry-run outputs omit signatures, authorization envelopes and
-signed calldata; these commands do not sign, broadcast or relay in dry-run.
+signed calldata; neither command signs, publishes, sends transactions or relays in dry-run.
 
 A token is a symbol from the built-in registry or a raw address. A raw address outside the
-registry is accepted by `quote`, `trade` and `buy-quota` on the chains `trade` supports, where it
-must answer `decimals()`; it is read on chain before any quote or order, and displays label it
-with its shortened address.
+registry is accepted by `quote`, `trade`, `buy-quota` and `intent place` on each command's
+supported chains. `quote` and `intent place` include Ethereum; `trade` excludes Ethereum,
+and `buy-quota` supports Base and Arbitrum One. The token must answer `decimals()`; it is
+read on chain before any quote or order, and displays label it with its shortened address.
 
 `agentswap mcp` exposes fourteen tools: quote, batch_quote, tokens, pools, trade, intent_place,
 intent_list, intent_status, policy, portfolio, grant_link, batch_sell_plan, batch_sell_run and batch_sell_report. `--allow-trade` permits live execution by trade, batch_sell_run and
@@ -138,9 +150,10 @@ then falls back to the settler's filled or cancelled state by id. Relay response
 returned: `{id, mode: "broadcast"}` for a stream publication or the on-chain announce response.
 
 Intent log and policy reads inspect the latest 200,000 blocks on Base, Arbitrum One, BNB Smart Chain
-and Robinhood Chain. BNB Smart Chain uses 9,000 blocks with the built-in public RPC; set
-`AGENTSWAP_RPC_URL_56` or `AGENTSWAP_RPC_URL` for a keyed endpoint to use the full lookback, or
-pass `--lookback-blocks`.
+and Robinhood Chain. Ethereum and BNB Smart Chain use 9,000 blocks with the built-in public RPC; set
+`AGENTSWAP_RPC_URL_1`, `AGENTSWAP_RPC_URL_56` or `AGENTSWAP_RPC_URL` for a keyed endpoint to use the
+full lookback, or pass `--lookback-blocks`. Ethereum uses https://ethereum-rpc.publicnode.com and
+https://etherscan.io transaction links.
 
 ## Batch sell
 
@@ -240,7 +253,7 @@ unknown. The human output is a Markdown table; `--json` returns the same fields 
 | Status | Meaning |
 |---|---|
 | 0 | Success |
-| 1 | The command failed; no `--self-submit` transaction was broadcast |
+| 1 | The command failed; no `--self-submit` transaction was sent |
 | 2 | Invalid arguments |
 | 3 | A `--self-submit` transaction was mined and reverted |
 | 4 | A `--self-submit` transaction was sent but its receipt was not read, because the RPC failed or the bounded wait ended; it may still be mined |
@@ -248,14 +261,23 @@ unknown. The human output is a Markdown table; `--json` returns the same fields 
 `--self-submit` signs the transaction before sending it and prints `sending transaction <hash>`
 on stderr first. With 3 and 4 the output, `--json` included, also carries the hash and its status
 (`tx_hash` and `tx_status` for `intent place`, `self_submit.txHash` and `self_submit.txStatus` for
-`trade`); look the hash up before sending again. An error answer to the broadcast exits 1 only
+`trade`); look the hash up before sending again. An error answer when sending the transaction exits 1 only
 when it is a refusal a node gives before accepting a transaction, such as insufficient funds;
 after any other answer the hash is looked up, and a transaction the RPC does not have is reported
 with exit 4. The MCP `trade` and `intent_place` tools wait a shorter time, ending before common
 MCP request timeouts, and return a reverted or unknown outcome as a tool error that carries the
 same fields. A `--relay` error exits 1 without showing whether the relay
-broadcast the announce; check `intent list --agent` before placing again. Error text shows a
+sent the announce; check `intent list --agent` before placing again. Error text shows a
 URL's scheme, host and port only, never its path or query.
+
+A `--broadcast` error also exits 1; the stream may already have accepted the intent. Before
+publishing, stderr prints its id, chain, wire standard, settler and https://broadcast.intentscan.net.
+Look up owner history there with `GET /v1/intents`, passing `owner` (the `--proxy-owner`) and
+`chain_ids` (the `--chainid`). Match `order_hash` to the printed intent id and verify the
+standard and settler. Pass `next_before_ms` as `before_ms` for subsequent pages until null.
+A missing record does not prove rejection. Re-running after an error signs a new intent and
+may duplicate a still-active intent. `intent list` and `intent status` only find on-chain
+announcements within the lookback window.
 
 ## Authenticated Flows
 
@@ -273,4 +295,4 @@ only.
 Set `AGENTSWAP_URL` to target a non-default service endpoint; the intent relay
 (`intent place --relay`) always posts to https://app.agentswap.co and does not follow this
 setting. Set `SR_API_KEY`, the AgentSwap API key, to override the cached key, and
-`AGENTSWAP_RPC_URL_<chainId>` or `AGENTSWAP_RPC_URL` to override the V6 RPC endpoint.
+`AGENTSWAP_RPC_URL_<chainId>` or `AGENTSWAP_RPC_URL` to override the RPC endpoint. Off-chain broadcast uses a separate client without service API keys or x402 payments.

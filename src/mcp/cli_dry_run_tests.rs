@@ -9,13 +9,15 @@ use crate::order_types::{IntentSettlerV3, UserProxyV6};
 use std::process::Command;
 
 fn check_cli(is_intent: bool, requested: bool) {
-    let fixture = Fixture::start();
+    let fixture = Fixture::start(8453);
     let directory = std::env::temp_dir().join(format!("agentswap-e2e-{}-{is_intent}-{requested}", std::process::id()));
     std::fs::create_dir(&directory).unwrap();
     let key = directory.join("test-key");
     std::fs::write(&key, "01".repeat(32)).unwrap();
     for json in [true, false] {
-        let mut command = Command::new(std::env::var("AGENTSWAP_E2E_BIN").expect("remote CLI executable"));
+        let executable = std::env::var_os("AGENTSWAP_E2E_BIN").map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("agentswap"));
+        let mut command = Command::new(executable);
         command.env_clear().env("AGENTSWAP_RPC_URL_8453", &fixture.url).current_dir(&directory);
         command.args(["--url", &fixture.url, "--api-key", "test", "--key-file"]).arg(&key);
         if json { command.arg("--json"); }
@@ -84,7 +86,7 @@ fn arc_testnet_cli_log_windows_preserve_other_v6_chains() {
     for alias in ["arc", "arc-mainnet", "5042", "arc-testnet", "arct", "5042002", "base", "arb", "bsc", "rh"] {
         let chain_id = crate::tokens::chain_name_to_id(alias).unwrap();
         for policy in [false, true] {
-            let fixture = Fixture::start();
+            let fixture = Fixture::start(chain_id);
             let mut command = Command::new(&executable);
             command.env_clear().env(format!("AGENTSWAP_RPC_URL_{chain_id}"), &fixture.url);
             command.arg("--json");

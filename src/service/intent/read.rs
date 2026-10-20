@@ -1,5 +1,5 @@
-// V6 intent discovery, status, and policy reads: the intent index first, then bounded log windows.
-// Exports: list, status, policy, preview_statuses, agent_authorization.
+// Per-chain intent discovery, status, and V6 policy reads: the intent index first, then
+// RPC-compatible log windows. Exports: list, status, policy, preview_statuses, agent_authorization.
 // Deps: parent intent models, crate::{evm, order_types}, alloy providers.
 
 use super::*;
@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 
 pub async fn list(input: ListInput) -> Result<Vec<IntentRecord>> {
     let config = evm::chain_config(&input.chain_id)?;
-    let provider = evm::read_provider(&evm::rpc_url(config))?;
+    let provider = evm::read_provider_checked(&evm::rpc_url(config), config.id).await?;
     list_from(&Origins::public(), &provider, config, &input).await
 }
 
@@ -41,7 +41,8 @@ pub(super) async fn list_from(origins: &Origins<'_>, provider: &DynProvider, con
         let mut filter = settler.IntentAnnounced_filter();
         if let Some(owner) = owner { filter.filter = filter.filter.topic2(owner); }
         filter.filter = filter.filter.from_block(block).to_block(end);
-        for (event, _) in filter.query().await.map_err(|error| evm::event_query_error(config, block, end, error))? {
+        for (event, _) in evm::event_query(config, block, end, || filter.query()).await?
+        {
             let (order, auth_agent) = decode_event(&event)?;
             if agent.is_some() && auth_agent != agent { continue; }
             out.push(record(provider, config, order, auth_agent).await?);
@@ -54,7 +55,7 @@ pub(super) async fn list_from(origins: &Origins<'_>, provider: &DynProvider, con
 
 pub async fn status(input: StatusInput) -> Result<IntentRecord> {
     let config = evm::chain_config(&input.chain_id)?;
-    let provider = evm::read_provider(&evm::rpc_url(config))?;
+    let provider = evm::read_provider_checked(&evm::rpc_url(config), config.id).await?;
     status_from(&Origins::public(), &provider, config, &input).await
 }
 
@@ -88,7 +89,7 @@ async fn announced(provider: &DynProvider, config: ChainConfig, id: B256, lookba
         let end = block.saturating_add(evm::EVENT_CHUNK_SIZE - 1).min(latest);
         let mut filter = settler.IntentAnnounced_filter();
         filter.filter = filter.filter.topic1(id).from_block(block).to_block(end);
-        let events = filter.query().await.map_err(|error| evm::event_query_error(config, block, end, error))?;
+        let events = evm::event_query(config, block, end, || filter.query()).await?;
         if let Some((event, _)) = events.into_iter().next() { return decode_event(&event).map(Some); }
         if end == latest { break; }
         block = end.saturating_add(1);
@@ -97,10 +98,10 @@ async fn announced(provider: &DynProvider, config: ChainConfig, id: B256, lookba
 }
 
 pub async fn policy(input: PolicyInput) -> Result<PolicyOutput> {
-    let config = evm::chain_config(&input.chain_id)?;
+    let config = evm::agent_chain_config(&input.chain_id)?;
     let owner = order_types::parse_address(&input.owner)?;
     let agent = order_types::parse_address(&input.agent)?;
-    let provider = evm::read_provider(&evm::rpc_url(config))?;
+    let provider = evm::read_provider_checked(&evm::rpc_url(config), config.id).await?;
     let proxy_address = super::proxy_for(&provider, config, owner).await?;
     let proxy = UserProxyV6::new(proxy_address, provider.clone());
     let policy = proxy.policyOf(agent).call().await?;
@@ -116,10 +117,7 @@ pub async fn policy(input: PolicyInput) -> Result<PolicyOutput> {
         let end = block.saturating_add(evm::EVENT_CHUNK_SIZE - 1).min(latest);
         let mut event_filter = proxy.AgentCapSet_filter();
         event_filter.filter = event_filter.filter.topic1(agent).from_block(block).to_block(end);
-        for (event, _) in event_filter
-            .query()
-            .await
-            .map_err(|error| evm::event_query_error(config, block, end, error))?
+        for (event, _) in evm::event_query(config, block, end, || event_filter.query()).await?
         {
             if event.generation == generation {
                 event_tokens.insert(event.token);
@@ -212,35 +210,4 @@ fn parse_b256(value: &str) -> Result<B256> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn status_word_explains_v3_exclusive_window() {
-        let view = IntentLensV3::IntentView {
-            id: B256::ZERO,
-            cancelled: false,
-            filled: false,
-            nonceSpent: false,
-            killedByOwner: false,
-            proxyDeployed: true,
-            inWindow: true,
-            exclusiveWindow: true,
-            decayComplete: false,
-            floorNow: U256::from(3_000_000_000u64),
-            feeNow: U256::from(900_000u64),
-            requiredNow: U256::from(3_000_900_000u64),
-            floorForOutsider: U256::from(3_007_500_000u64),
-            requiredForOutsider: U256::from(3_008_402_250u64),
-            ownerBalance: U256::ZERO,
-            ownerProxyAllowance: U256::ZERO,
-            proxy: Address::ZERO,
-            observedAt: U256::ZERO,
-            observedBlock: U256::ZERO,
-        };
-        assert_eq!(
-            status_word(&view, false),
-            ("open".to_string(), "exclusive window: only the system solver fills at the floor; an outsider pays the floor plus the exclusivity override".to_string())
-        );
-    }
-}
+mod tests;

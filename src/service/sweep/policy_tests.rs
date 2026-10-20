@@ -14,6 +14,7 @@ fn input() -> Input {
 fn fixture(allowed: bool, receive_allowed: bool, cap: u64, expiry: u64, mask: u8, wrong_proxy: bool) -> TestRpc {
     TestRpc::start(move |body| {
         let result = match body["method"].as_str().unwrap() {
+            "eth_chainId" => json!("0x2105"),
             "eth_getBlockByNumber" => {
                 let mut block = serde_json::to_value(alloy::rpc::types::Block::<alloy::rpc::types::Transaction>::default()).unwrap();
                 block["timestamp"] = json!("0x64"); block

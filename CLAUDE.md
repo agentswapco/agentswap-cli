@@ -1,8 +1,9 @@
 # agentswap-cli — rules for anyone editing this repo
 
-## Protocol binding (V6, since 2026-09-06)
-- The CLI targets one V6 address set on Base 8453, Arbitrum 42161, BSC 56 and Robinhood 4663:
-  `UserProxyFactoryV6`, `IntentSettlerV3`, `IntentLensV3` (`src/evm.rs`). Addresses are edited
+## Protocol binding
+- Ethereum 1 uses the V7 factory, settler and lens for owner intents; agent commands refuse it.
+  Base 8453, Arbitrum 42161, BSC 56, Robinhood 4663, Arc 5042 and Arc Testnet 5042002 use V6.
+  Contract sets are selected per chain in `src/evm.rs`. Addresses are edited
   only by the maintainer; never type a hex address into any other file.
 - EIP-712 agent domain is `("AgentSwap UserProxy", "5")` with the owner's V6 proxy as
   `verifyingContract`. `UserProxyV6` inherits `ProxyCoreV5`, which declares that domain; do not
@@ -40,8 +41,8 @@ and input-schema descriptions, runtime messages and tables, `README.md`, `CHANGE
   status, no dates or version history, no internal document, service or repository names. A
   limitation an integrator must know stays, phrased as a property of the code.
 - One product one-liner, shared by `Cargo.toml`, the clap `about` and `README.md`.
-- The chain-selector sentence lives in `crate::tokens::CHAIN_ID_HELP` and the V6 chain list in
-  `crate::tokens::V6_CHAINS_NOTE`. Refer to them; never paste them.
+- The chain-selector sentence lives in `crate::tokens::CHAIN_ID_HELP` and the protocol availability note in
+  `crate::tokens::PROTOCOL_CHAINS_NOTE`. Refer to them; never paste them.
 - One name per thing: the executor is a solver ("filler" only when naming `IIntentFiller`), the
   signed object is an intent ("order" only when naming the EIP-712 type), chain 56 is BNB Smart
   Chain, chain 42161 is Arbitrum One wherever ids are listed, and the wallet that owns the proxy is
