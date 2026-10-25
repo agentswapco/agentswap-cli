@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.13.0
+
+### Changed
+
+- `batch-sell report` (MCP `batch_sell_report`) reads each listed intent's status from the
+  IntentLensV3 preview; the intent index supplies only the signed orders and fill records. An intent
+  the index still lists as open is reported as the chain shows it: filled, expired, cancelled or
+  killed by the owner. A lens-open intent counts as not fillable while the grant is revoked,
+  re-granted or expired.
+- When the intent index or the lens does not answer, a token the grant budget does not show fully
+  sold is reported `unknown`, `summary.open_intents` is `null`, and the next step is to run the
+  report again, not `batch-sell run`. `summary.open_intents` is an integer or `null`.
+- A relay HTTP 502 (a failed announce broadcast) leaves a batch-sell token `placement_unknown` with
+  its signed intent, like HTTP 504; `--wait` polls it and it is never signed again. A relay HTTP 503
+  is a failure; the relay also answers 503 when its RPC fails on the announce send itself, after
+  which the intent may be live.
+
+### Removed
+
+- The `batch-sell report` warning for intents the index lists as open past their deadline; their
+  status now comes from the lens.
+
 ## 0.12.0
 
 ### Added
