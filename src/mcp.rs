@@ -93,7 +93,7 @@ impl AgentSwapMcp {
         Ok(Json(output))
     }
 
-    #[tool(description = "Report a confirmed batch-sell request by id or app URL for its owner; needs no key. Per token: status (sold, partly_sold, open, expired, not_placed or unsold), cap, amount sold from the grant budget, net proceeds from fill records, value at independent prices, discount versus market in percent, and fill transaction and time; then totals, average and worst discount, unsold value, grant expiry and next steps. Reads the request, one batched chain read and the intentscan.net intent index; no log scans. Send the owner this report after every batch_sell_run, and again after open intents close.")]
+    #[tool(description = "Report a confirmed batch-sell request by id or app URL for its owner; needs no key. Per token: status (sold, partly_sold, open, expired, not_placed, unsold, or unknown while the intent index or the lens does not answer), cap, amount sold from the grant budget, net proceeds from fill records, value at independent prices, discount versus market in percent, and fill transaction and time; then totals, average and worst discount, unsold value, grant expiry and next steps. Reads the request, one batched grant read, the intentscan.net intent index for orders and fill records, and one batched lens read for each listed intent's status; no log scans. Send the owner this report after every batch_sell_run, and again after open intents close.")]
     async fn batch_sell_report(&self, Parameters(input): Parameters<batch_sell::ReportInput>) -> std::result::Result<Json<batch_sell::ReportOutput>, String> {
         batch_sell::report(&input).await.map(Json).map_err(tool_error)
     }

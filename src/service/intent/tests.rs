@@ -138,3 +138,26 @@ pub(super) fn build_order_for_record() -> Order {
         appData: B256::ZERO, nonce: U256::from(6),
     }
 }
+
+#[test]
+fn only_relay_answers_that_cannot_rule_out_placement_are_unknown() {
+    let order = build_order_for_record();
+    let outcome = PlaceOutcome {
+        dry_run: false, chain_id: 8453, order: order_types::dto_from_order(&order), id: "0x01".into(), authorization: None,
+        envelope: None, digest: String::new(), signature: None, relay: None, broadcast: None, tx_hash: None, tx_status: None,
+        tx_error: None, tx_explorer_url: None,
+    };
+    let unknown = |text: &str, relay: bool| PublishUnknown::classify(eyre!("{text}"), relay, &outcome).downcast_ref::<PublishUnknown>().is_some();
+    for text in [r#"HTTP 504 Gateway Timeout: {"error":"stream_publish_unknown"}"#, r#"HTTP 502 Bad Gateway: {"error":"broadcast failed: nonce too low"}"#] {
+        assert!(unknown(text, true), "{text}");
+        assert!(!unknown(text, false), "only a relay answer: {text}");
+    }
+    for text in [r#"HTTP 503 Service Unavailable: {"error":"relay RPC unavailable on this chain"}"#,
+        r#"HTTP 503 Service Unavailable: {"error":"relay broadcast is busy on this chain; retry shortly"}"#,
+        r#"HTTP 503 Service Unavailable: {"error":"relay is not funded on this chain"}"#,
+        r#"HTTP 503 Service Unavailable: {"error":"relay fee ceiling exceeded on this chain right now"}"#,
+        r#"HTTP 503 Service Unavailable: {"error":"relay admission guard is unavailable"}"#,
+        r#"HTTP 500 Internal Server Error: {"error":"internal error"}"#, r#"HTTP 400 Bad Request: {"error":"simulation reverted: x"}"#] {
+        assert!(!unknown(text, true), "a failure: {text}");
+    }
+}

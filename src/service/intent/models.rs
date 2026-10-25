@@ -79,8 +79,10 @@ pub struct PlaceOutcome {
     pub tx_explorer_url: Option<String>,
 }
 
-/// The relay answered HTTP 504: its stream publish timed out, so the signed intent may be live.
-/// Carries the signed outcome so the caller can poll it by id; the intent is never signed again.
+/// The relay answered without ruling out placement, so the signed intent may be live: HTTP 504 (its
+/// stream publish timed out) or HTTP 502 (its announce broadcast failed, possibly after a node
+/// accepted it). Carries the signed outcome so the caller can poll it by id; the intent is never
+/// signed again.
 #[derive(Debug)]
 pub struct PublishUnknown {
     pub outcome: Box<PlaceOutcome>,
@@ -88,10 +90,10 @@ pub struct PublishUnknown {
 }
 
 impl PublishUnknown {
-    /// `error` as PublishUnknown when it is a relay HTTP 504, else unchanged.
+    /// `error` as PublishUnknown when it is a relay HTTP 504 or 502, else unchanged.
     pub(super) fn classify(error: eyre::Report, relay: bool, outcome: &PlaceOutcome) -> eyre::Report {
         let text = error.to_string();
-        if !relay || !text.starts_with("HTTP 504") { return error; }
+        if !relay || !(text.starts_with("HTTP 504") || text.starts_with("HTTP 502")) { return error; }
         Self { outcome: Box::new(outcome.clone()), error: text }.into()
     }
 }

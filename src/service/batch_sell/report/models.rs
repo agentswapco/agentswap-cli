@@ -51,7 +51,8 @@ pub struct GrantState {
 pub struct ReportRow {
     pub token: String,
     pub symbol: String,
-    /// sold, partly_sold, open, expired, not_placed or unsold.
+    /// sold, partly_sold, open, expired, not_placed, unsold, or unknown when the intent index or the
+    /// lens did not answer and the grant budget alone cannot show the token fully sold.
     pub status: String,
     pub cap_raw: String,
     pub cap: String,
@@ -107,5 +108,6 @@ pub struct Summary {
     pub worst_discount_pct: Option<String>,
     pub worst_discount_token: Option<String>,
     pub unsold_value_usd: String,
-    pub open_intents: usize,
+    /// Null when the intent index or the lens did not answer.
+    pub open_intents: Option<usize>,
 }

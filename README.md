@@ -224,18 +224,19 @@ fill records or confirmed execution events when known, and retain not-sold reaso
 exclude the protocol fee.
 `floor_below_confirmed_discount` and `unpriced_for_confirmed_discount` relay refusals are reported
 per token and execution continues. Unknown received amounts remain null. Placement timeouts do
-not imply a fill or trigger resubmission. A relay HTTP 504, a timed-out stream publish, leaves the
-token `placement_unknown` with its signed intent, which may be live: `--wait` polls it by its id
-like a placed intent and records the index's or lens's status, or `not_placed` when the index
-never lists it and the lens reports it expired. It is never signed or sent again. Reverted or unknown market broadcasts stop later sales;
+not imply a fill or trigger resubmission. A relay answer that cannot rule out placement (HTTP 504, a
+timed-out stream publish, or HTTP 502, a failed announce broadcast) leaves the token
+`placement_unknown` with its signed intent, which may be live:
+`--wait` polls it by its id like a placed intent and records the index's or lens's status, or `not_placed` when the index
+never lists it and the lens reports it expired. It is never signed or sent again. A relay HTTP 503 leaves the token `failed`, although the relay also answers 503 when its RPC fails on the announce send itself, after which the intent may be live. Reverted or unknown market broadcasts stop later sales;
 MCP failures carry all token rows. Market exit status is the worst result (0, 1, 3 or 4).
 
 `report` accepts a request ID or app review URL, refuses requests that were never confirmed, and
 needs no key file. Per token it gives the status (`sold`, `partly_sold`, `open`, `expired`,
-`not_placed` or `unsold`), the cap, the amount sold (the grant budget spent on the token), net
-proceeds from fill records, the sold amount's value at independent prices, the discount versus
-market in percent, and the fill transaction and time. The summary gives tokens sold and the market
-value of what sold, split into amounts with fill records (their net proceeds and value) and amounts
+`not_placed`, `unsold`, or `unknown` while the intent index or the lens does not answer), the cap,
+the amount sold (the grant budget spent on the token), net proceeds from fill records, the sold
+amount's value at independent prices, the discount versus market in percent, and the fill
+transaction and time. The summary gives tokens sold and the market value of what sold, split into amounts with fill records (their net proceeds and value) and amounts
 without one (value only, proceeds unknown: market sales, or the index unreachable), the average and
 worst discount, the value still unsold (capped at the owner's balance; a warning names a token
 whose unsold amount is zero only because the owner holds none), the grant expiry, and next steps: report again after open
@@ -243,10 +244,17 @@ intents close, or rerun while the grant is valid. Values and discounts use the i
 read with the report, not prices at fill time, and only floor-eligible prices count. The report
 reads the request, makes one Multicall3 call for the grant budgets, token metadata and owner
 balances, and reads the public intent index: the owner's intent history from
-`broadcast.intentscan.net` and fill records from `data.intentscan.net`. It scans no logs. Intents
-count when the requested agent signed them under the confirmed grant generation for a request token
-and the receive token. Without the index, sold amounts come from the grant budgets and proceeds are
-unknown. The human output is a Markdown table; `--json` returns the same fields with raw amounts.
+`broadcast.intentscan.net` and fill records from `data.intentscan.net`. Each listed intent's status
+comes from one batched `IntentLensV3.previewMany` read, as `intent status` reads it: filled,
+cancelled, expired once its window closes, killed by the owner, or open. The lens does not read the
+agent's policy, so while the grant is revoked, re-granted or expired, an intent the lens reports
+open counts as not fillable. It scans no logs. Intents count when the requested agent signed them under the
+confirmed grant generation for a request token and the receive token. Without the index, sold
+amounts come from the grant budgets, proceeds are unknown, and every token the budget does not show
+fully sold is `unknown`; when the lens read fails, so is every such token with intents in the index.
+Then `open_intents` is null and the next step is to run the report again once both answer, not
+`batch-sell run`. The human output is a Markdown table; `--json` returns the
+same fields with raw amounts.
 
 ## Exit status
 

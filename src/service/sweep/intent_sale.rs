@@ -33,8 +33,8 @@ pub(super) async fn place(context: &Context<'_>, budget: &TokenPolicy, row: &mut
     Ok(())
 }
 
-/// Relay answers that end the row without an error: a floor refusal, or a publish the relay timed
-/// out on, kept with its signed order as `placement_unknown` for the status wait. Others return.
+/// Relay answers that end the row without an error: a floor refusal, or an answer that cannot rule
+/// out placement, kept with its signed order as `placement_unknown` for the status wait. Others return.
 fn refused(row: &mut Row, error: eyre::Report) -> Result<()> {
     if let Some(unknown) = error.downcast_ref::<intent::PublishUnknown>() {
         row.order = Some(order(&unknown.outcome.order)?);

@@ -43,6 +43,11 @@ pub(super) struct Tally {
     pub open: usize,
     pub open_until: u64,
     pub unsold: bool,
+    /// Set before the rows when the intent records were unavailable.
+    pub unlisted: bool,
+    /// A row's intents were unavailable or their statuses unknown: that row states only what the
+    /// grant budget proves, and which intents are open is unknown.
+    pub unknown: bool,
 }
 
 pub(super) fn usd(raw: U256, price: &Price, decimals: u8) -> U256 {
@@ -68,7 +73,9 @@ pub(super) fn time(ms: u64) -> String {
         .map_or_else(|| ms.to_string(), |t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
 }
 
-fn status(sold: U256, unsold: U256, intents: &[&(Intent, Option<Fill>)]) -> &'static str {
+/// Without the intents' records or statuses (`known` false) only a fully sold budget is known.
+fn status(sold: U256, unsold: U256, intents: &[&(Intent, Option<Fill>)], known: bool) -> &'static str {
+    if !known { return if !sold.is_zero() && unsold.is_zero() { "sold" } else { "unknown" }; }
     if intents.iter().any(|(i, _)| i.status == "open") { return "open"; }
     if sold.is_zero() {
         if intents.is_empty() { return "not_placed"; }
@@ -108,6 +115,8 @@ pub(super) fn row(token: &Token, intents: &[&(Intent, Option<Fill>)], prices: &P
     tally.open += open.len();
     tally.open_until = tally.open_until.max(open.iter().copied().max().unwrap_or(0));
     tally.unsold |= !unsold.is_zero();
+    let known = !tally.unlisted && !intents.iter().any(|(i, _)| i.status == "unknown");
+    tally.unknown |= !known;
     let value = price.map(|p| usd(sold, p, token.decimals));
     let unsold_value = price.map(|p| usd(unsold, p, token.decimals));
     tally.sold_usd += value.unwrap_or_default();
@@ -116,7 +125,7 @@ pub(super) fn row(token: &Token, intents: &[&(Intent, Option<Fill>)], prices: &P
     if price.is_none() && !(sold.is_zero() && unsold.is_zero()) { warnings.push(format!("{}: no independent price; its USD values are not counted", token.symbol)); }
     let render = |raw: U256| amount::render(&raw.to_string(), token.decimals.into());
     let received_known = !known_in.is_zero();
-    ReportRow { token: token.address.to_string(), symbol: token.symbol.clone(), status: status(sold, unsold, intents).into(),
+    ReportRow { token: token.address.to_string(), symbol: token.symbol.clone(), status: status(sold, unsold, intents, known).into(),
         cap_raw: token.cap.to_string(), cap: render(token.cap), sold_raw: sold.to_string(), sold: render(sold),
         received_raw: received_known.then(|| received.to_string()),
         received: received_known.then(|| amount::render(&received.to_string(), prices.receive_decimals.into())),
@@ -154,5 +163,5 @@ pub(super) fn summary(tally: Tally, total: usize, prices: &Prices) -> Summary {
         unknown_proceeds_tokens: tally.unknown_tokens, unknown_proceeds_value_usd: amount::render(&tally.unknown_usd.to_string(), 18),
         average_discount_pct: discount_bps(tally.market, tally.received).map(pct),
         worst_discount_pct: tally.worst.as_ref().map(|(bps, _)| pct(*bps)), worst_discount_token: tally.worst.map(|(_, s)| s),
-        unsold_value_usd: amount::render(&tally.unsold_usd.to_string(), 18), open_intents: tally.open }
+        unsold_value_usd: amount::render(&tally.unsold_usd.to_string(), 18), open_intents: (!tally.unknown).then_some(tally.open) }
 }

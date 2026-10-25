@@ -1,5 +1,6 @@
 // Owner-facing batch-sale report: confirmed request, one batched grant read, independent prices,
-// and the intent index's history and fill records. Needs no key and scans no logs.
+// the intent index's orders and fill records, and one batched lens read for each intent's status.
+// Needs no key and scans no logs.
 mod budget;
 mod models;
 mod render;
@@ -10,13 +11,11 @@ mod tests;
 pub use models::{ReportInput, ReportOutput};
 pub use render::text;
 use super::{models::Record, request, run};
-use crate::{evm, order_types::UserProxyV6, service::{intentscan::{self, Fill, Intent, Origins}, portfolio::{discovery, prices}, token}};
+use crate::{evm::{self, ChainConfig}, order_types::UserProxyV6, service::{intent, intentscan::{self, Fill, Intent, Origins}, portfolio::{discovery, prices}, token}};
 use alloy::{primitives::{Address, U256}, providers::DynProvider};
 use eyre::{Result, ensure};
 use models::{GrantState, ReportToken};
 
-/// An open intent this long past its deadline counts as expired; a fill lands before the deadline.
-const EXPIRY_GRACE_MS: u64 = 60_000;
 /// History reaches this far before the confirmation time, for clock differences.
 const WINDOW_SLACK_MS: u64 = 600_000;
 
@@ -38,17 +37,21 @@ pub(super) async fn build(record: Record, provider: &DynProvider, app: &str, ind
     let spend = basket.tokens.iter().map(|t| discovery::erc20(t)).collect::<Result<Vec<_>>>()?;
     let all: Vec<Address> = spend.iter().copied().chain([receive]).collect();
     let budget = budget::read(provider, proxy, agent, owner, &all).await?;
+    let config = evm::chain_config(&basket.chain_id.to_string())?;
     let generation_ok = budget.generation.to_string() == basket.generation;
+    let live = generation_ok && budget.expiry > budget.now;
     let price_map = prices::prices(basket.chain_id, &all, app).await;
     let mut warnings = Vec::new();
     if !generation_ok { warnings.push("the grant changed after confirmation; sold amounts come from intent records only".into()); }
     let generation: u64 = basket.generation.parse()?;
     let since = window_start(&record).saturating_sub(WINDOW_SLACK_MS);
-    let intents = matched(index, (owner, agent, generation), basket.chain_id, since, budget.now * 1000, (receive, &spend), &mut warnings).await;
+    let intents = matched(index, (provider, config), (owner, agent, generation, live), since, (receive, &spend), &mut warnings).await;
     let receive_state = budget.tokens.last().ok_or_else(|| eyre::eyre!("receive token missing from the budget read"))?;
     let receive_decimals = decimals(receive, basket.chain_id, receive_state.decimals)?;
     let prices = rows::Prices { map: &price_map, receive, receive_decimals };
     let mut tally = rows::Tally::default();
+    tally.unlisted = intents.is_none();
+    let intents = intents.unwrap_or_default();
     let mut tokens = Vec::new();
     for (index, address) in spend.iter().enumerate() {
         let state = &budget.tokens[index];
@@ -57,7 +60,7 @@ pub(super) async fn build(record: Record, provider: &DynProvider, app: &str, ind
         tokens.push(rows::row(&token, &mine, &prices, &mut tally, &mut warnings));
     }
     let grant = GrantState { expiry: budget.expiry, expires_at: rows::time(budget.expiry.saturating_mul(1000)),
-        active: generation_ok && budget.expiry > budget.now, generation_matches: generation_ok };
+        active: live, generation_matches: generation_ok };
     let next = next(&record.id, &grant, &tally);
     Ok(ReportOutput { request: record.id, chain_id: basket.chain_id, owner: format!("{owner:?}"), agent: format!("{agent:?}"),
         receive: ReportToken { address: receive.to_string(), symbol: token::label(receive, basket.chain_id, receive_state.symbol.as_deref()), decimals: receive_decimals },
@@ -87,29 +90,44 @@ fn spend_token(address: Address, chain: u64, state: &budget::TokenState, cap: Op
 }
 
 /// This sale's intents: placed by the agent under the confirmed generation, selling a request
-/// token for the receive token; filled ones carry their fill record when the index has it.
-async fn matched(index: &Origins<'_>, (owner, agent, generation): (Address, Address, u64), chain: u64, since: u64, now_ms: u64,
-    (receive, spend): (Address, &[Address]), warnings: &mut Vec<String>) -> Vec<(Intent, Option<Fill>)> {
-    let history = match intentscan::history(index, owner, chain, since).await {
+/// token for the receive token. The index supplies each signed order and the lens its status, as
+/// `intent status` reads it; filled ones carry their fill record when the index has it. None when
+/// the index does not answer; each status is `unknown` when the lens read fails. The lens cannot see
+/// the agent's policy, so while the grant is not `live` (another generation, or an expired policy)
+/// an intent it calls open is dead: the proxy refuses its fill.
+async fn matched(index: &Origins<'_>, (provider, config): (&DynProvider, ChainConfig), (owner, agent, generation, live): (Address, Address, u64, bool),
+    since: u64, (receive, spend): (Address, &[Address]), warnings: &mut Vec<String>) -> Option<Vec<(Intent, Option<Fill>)>> {
+    let history = match intentscan::history(index, owner, config.id, since).await {
         Ok(history) => history,
         Err(error) => {
-            warnings.push(format!("intent records unavailable ({}); sold amounts come from the grant budget and proceeds are unknown", crate::redact::urls(&error.to_string())));
-            return Vec::new();
+            warnings.push(format!("intent records unavailable ({}); sold amounts come from the grant budget, proceeds are unknown, and intents may be open", crate::redact::urls(&error.to_string())));
+            return None;
         }
     };
-    let (mut out, mut overdue) = (Vec::new(), 0);
-    for mut intent in history.into_iter().filter(|i| i.agent == Some((agent, generation)) && i.order.tokenOut == receive && spend.contains(&i.order.tokenIn)) {
-        if intent.status == "open" && now_ms > intent.deadline_ms.saturating_add(EXPIRY_GRACE_MS) { intent.status = "expired".into(); overdue += 1; }
+    let mine: Vec<Intent> = history.into_iter().filter(|i| i.agent == Some((agent, generation)) && i.order.tokenOut == receive && spend.contains(&i.order.tokenIn)).collect();
+    if mine.is_empty() { return Some(Vec::new()); }
+    let statuses = lens_statuses(provider, config, &mine, warnings).await;
+    let mut out = Vec::new();
+    for (mut intent, status) in mine.into_iter().zip(statuses) {
+        intent.status = if status == "open" && !live { "dead".into() } else { status };
         let fill = if intent.status == "filled" { intentscan::fill(index, intent.id).await.unwrap_or_else(|error| {
             warnings.push(format!("fill record for {:?} unavailable: {}", intent.id, crate::redact::urls(&error.to_string()))); None
         }) } else { None };
         out.push((intent, fill));
     }
-    if overdue > 0 {
-        warnings.push(format!("{overdue} intent{} the index still lists as open {} reported as expired: {} deadline passed with no fill recorded",
-            if overdue == 1 { "" } else { "s" }, if overdue == 1 { "is" } else { "are" }, if overdue == 1 { "its" } else { "their" }));
-    }
-    out
+    Some(out)
+}
+
+/// The lens's status of each intent, or `unknown` for every one, with a warning, when the read fails.
+async fn lens_statuses(provider: &DynProvider, config: ChainConfig, intents: &[Intent], warnings: &mut Vec<String>) -> Vec<String> {
+    let read = intent::preview_statuses(provider, config, intents.iter().map(|i| i.order.clone()).collect()).await.and_then(|statuses| {
+        ensure!(statuses.len() == intents.len(), "lens returned {} views for {} intents", statuses.len(), intents.len());
+        Ok(statuses)
+    });
+    read.unwrap_or_else(|error| {
+        warnings.push(format!("intent statuses unavailable ({}); tokens with intents in the index are reported unknown unless the grant budget shows them fully sold, and intents may be open", crate::redact::urls(&error.to_string())));
+        vec!["unknown".into(); intents.len()]
+    })
 }
 
 fn next(id: &str, grant: &GrantState, tally: &rows::Tally) -> Vec<String> {
@@ -120,6 +138,8 @@ fn next(id: &str, grant: &GrantState, tally: &rows::Tally) -> Vec<String> {
     }
     if !tally.unsold {
         if tally.open == 0 { next.push("Nothing in this request is left to sell.".into()); }
+    } else if grant.active && tally.unknown {
+        next.push(format!("The intent index or the lens did not answer, so intents may be open; run `batch-sell report --request {id}` (MCP `batch_sell_report`) again once they answer, before offering the unsold amount with `batch-sell run`."));
     } else if grant.active {
         let lead = if tally.open > 0 { "After the open intents close, run" } else { "Run" };
         next.push(format!("{lead} `batch-sell run --request {id}` (MCP `batch_sell_run`) before the grant expires at {} to offer the unsold amount again.", grant.expires_at));

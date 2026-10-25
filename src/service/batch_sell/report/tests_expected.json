@@ -123,7 +123,6 @@
     }
   ],
   "warnings": [
-    "1 intent the index still lists as open is reported as expired: its deadline passed with no fill recorded",
     "DDD (0x4444...4444): no independent price; its USD values are not counted"
   ]
 }

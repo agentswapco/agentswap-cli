@@ -1,9 +1,10 @@
-// Batch-sale report from a mocked request, one mocked multicall grant read, mocked app prices and
-// a mocked intent index: sold, partly sold, expired and not placed rows, discounts and next steps.
+// Batch-sale report from a mocked request, one mocked multicall grant read, a mocked lens, mocked
+// app prices and a mocked intent index: sold, partly sold, expired and not placed rows, discounts
+// and next steps.
 use super::{build, next, models::GrantState, rows::{self, discount_bps, pct}, text};
-use crate::{order_types::UserProxyV6, service::{intentscan::{Origins, fixture}, portfolio::discovery::BalanceReader, test_http::TestHttp, test_rpc::{TestRpc, ok}, token}};
+use crate::{order_types::{IntentLensV3, Order, UserProxyV6}, service::{intentscan::{Origins, fixture}, portfolio::discovery::BalanceReader, test_http::TestHttp, test_rpc::{TestRpc, failure, ok}, token}};
 use crate::order_types::Erc20Metadata;
-use alloy::{primitives::{Address, B256, U256}, providers::{MULTICALL3_ADDRESS, bindings::IMulticall3}, sol_types::SolCall};
+use alloy::{primitives::{Address, B256, U256}, providers::{MULTICALL3_ADDRESS, bindings::IMulticall3}, sol_types::{SolCall, SolValue}};
 use serde_json::{Value, json};
 
 const ID: &str = "abcdefghijklmnopqrstuv";
@@ -38,13 +39,16 @@ fn record() -> crate::service::batch_sell::models::Record {
 /// (cap, used, balance) per spend token, in whole 18-decimal units.
 const BUDGETS: [(u64, u64, u64); 4] = [(100, 100, 0), (50, 20, 30), (10, 0, 10), (5, 0, 5)];
 
-fn answer(call: &IMulticall3::Call3) -> Vec<u8> {
+/// The agent's policy as (expiry, generation): live and of the confirmed generation 1.
+const LIVE: (u64, u64) = (NOW + 3600, 1);
+
+fn answer(call: &IMulticall3::Call3, (expiry, generation): (u64, u64)) -> Vec<u8> {
     let data = &call.callData;
     let token = spend().iter().position(|a| *a == call.target);
     let e18 = |v: u64| U256::from(v) * U256::from(E18);
     match &data[..4] {
         s if s == UserProxyV6::ownerCall::SELECTOR => UserProxyV6::ownerCall::abi_encode_returns(&owner()),
-        s if s == UserProxyV6::policyOfCall::SELECTOR => UserProxyV6::policyOfCall::abi_encode_returns(&UserProxyV6::policyOfReturn { expiry: NOW + 3600, epochLen: 604_800, actionMask: 5, generation: 1 }),
+        s if s == UserProxyV6::policyOfCall::SELECTOR => UserProxyV6::policyOfCall::abi_encode_returns(&UserProxyV6::policyOfReturn { expiry, epochLen: 604_800, actionMask: 5, generation }),
         s if s == IMulticall3::getCurrentBlockTimestampCall::SELECTOR => IMulticall3::getCurrentBlockTimestampCall::abi_encode_returns(&U256::from(NOW)),
         s if s == UserProxyV6::agentTokenInfoCall::SELECTOR => {
             let asked = UserProxyV6::agentTokenInfoCall::abi_decode(data).unwrap().token;
@@ -58,15 +62,35 @@ fn answer(call: &IMulticall3::Call3) -> Vec<u8> {
     }
 }
 
-fn chain() -> TestRpc {
-    TestRpc::start(|body| {
-        assert_eq!(body["method"], "eth_call", "the report reads the chain only through one multicall");
+/// The lens's view of the test orders: nonces 1 and 2 filled, the rest past their window.
+fn settled(order: &Order) -> IntentLensV3::IntentView { fixture::view(order.nonce <= U256::from(2), false, false) }
+
+fn chain() -> TestRpc { chain_with(settled, LIVE) }
+
+fn chain_with(lens: fn(&Order) -> IntentLensV3::IntentView, policy: (u64, u64)) -> TestRpc { rpc(Some(lens), policy) }
+
+/// The grant multicall with `policy`, and the lens answering each order with `lens`, or HTTP 429
+/// to every lens call without one.
+fn rpc(lens: Option<fn(&Order) -> IntentLensV3::IntentView>, policy: (u64, u64)) -> TestRpc {
+    TestRpc::with_status(move |body| {
+        assert_eq!(body["method"], "eth_call", "the report reads the chain only through eth_call");
         let tx = &body["params"][0];
-        assert_eq!(tx["to"].as_str().unwrap().parse::<Address>().unwrap(), MULTICALL3_ADDRESS);
         let data = hex::decode(tx["input"].as_str().or(tx["data"].as_str()).unwrap().trim_start_matches("0x")).unwrap();
+        let to = tx["to"].as_str().unwrap().parse::<Address>().unwrap();
+        if to == crate::evm::chain_config("8453").unwrap().lens {
+            let Some(lens) = lens else { return Some((429, failure(body, "rate limited"))) };
+            let reply = match &data[..4] {
+                s if s == IntentLensV3::PREVIEW_LAYOUTCall::SELECTOR => U256::from(3).abi_encode(),
+                s if s == IntentLensV3::previewManyCall::SELECTOR => IntentLensV3::previewManyCall::abi_encode_returns(
+                    &IntentLensV3::previewManyCall::abi_decode(&data).unwrap().o.iter().map(lens).collect::<Vec<_>>()),
+                other => panic!("unexpected lens selector {}", hex::encode(other)),
+            };
+            return Some((200, ok(body, json!(format!("0x{}", hex::encode(reply))))));
+        }
+        assert_eq!(to, MULTICALL3_ADDRESS);
         let calls = IMulticall3::aggregate3Call::abi_decode(&data).unwrap().calls;
-        let results: Vec<_> = calls.iter().map(|c| IMulticall3::Result { success: true, returnData: answer(c).into() }).collect();
-        Some(ok(body, json!(format!("0x{}", hex::encode(IMulticall3::aggregate3Call::abi_encode_returns(&results))))))
+        let results: Vec<_> = calls.iter().map(|c| IMulticall3::Result { success: true, returnData: answer(c, policy).into() }).collect();
+        Some((200, ok(body, json!(format!("0x{}", hex::encode(IMulticall3::aggregate3Call::abi_encode_returns(&results)))))))
     })
 }
 
@@ -88,13 +112,18 @@ fn index(keep: usize) -> TestHttp {
     let (sold, part, lapsed, expired) = (order(a, e(100), usdc(), 1), order(b, e(20), usdc(), 2), order(b, e(30), usdc(), 3), order(c, e(10), usdc(), 4));
     let (other_agent, other_generation, other_out) = (order(c, e(10), usdc(), 5), order(c, e(10), usdc(), 6), order(c, e(10), Address::repeat_byte(9), 7));
     let item = |o, who, generation, status, deadline| fixture::item(8453, o, who, generation, status, CREATED, deadline);
-    let page = fixture::page(vec![item(&sold, agent(), 1, "filled", CREATED + 600_000), item(&part, agent(), 1, "filled", CREATED + 600_000),
+    let items = vec![item(&sold, agent(), 1, "filled", CREATED + 600_000), item(&part, agent(), 1, "filled", CREATED + 600_000),
         item(&lapsed, agent(), 1, "open", CREATED + 600_000), item(&expired, agent(), 1, "expired", CREATED + 600_000),
         item(&other_agent, Address::repeat_byte(8), 1, "filled", CREATED), item(&other_generation, agent(), 2, "filled", CREATED),
-        item(&other_out, agent(), 1, "filled", CREATED)].into_iter().take(keep).collect(), None);
-    let id = |o: &crate::order_types::Order| crate::order_types::order_id(o);
-    let fills = [(id(&sold), fixture::fill(id(&sold), "196000000", B256::repeat_byte(0xa1), 1_799_998_000_000)),
-        (id(&part), fixture::fill(id(&part), "10100000", B256::repeat_byte(0xb1), 1_799_998_100_000))];
+        item(&other_out, agent(), 1, "filled", CREATED)];
+    let id = |o: &Order| crate::order_types::order_id(o);
+    index_with(items.into_iter().take(keep).collect(), vec![(id(&sold), fixture::fill(id(&sold), "196000000", B256::repeat_byte(0xa1), 1_799_998_000_000)),
+        (id(&part), fixture::fill(id(&part), "10100000", B256::repeat_byte(0xb1), 1_799_998_100_000))])
+}
+
+/// One history page of `items`, and `fills` by intent id.
+fn index_with(items: Vec<Value>, fills: Vec<(B256, String)>) -> TestHttp {
+    let page = fixture::page(items, None);
     TestHttp::start(move |target| {
         if target.starts_with("/v1/intents?") { return (200, page.clone()); }
         fills.iter().find(|(id, _)| target == format!("/v1/intent/{id:?}")).map_or((404, "{}".into()), |(_, body)| (200, body.clone()))
@@ -106,7 +135,7 @@ async fn report_rows_summary_and_next_steps_from_mocked_sources() {
     let (rpc, app, index) = (chain(), app(), index(7));
     let origins = Origins { stream: &index.url, data: &index.url };
     let report = build(record(), &crate::evm::read_provider(&rpc.url).unwrap(), &app.url, &origins).await.unwrap();
-    assert_eq!(rpc.called("eth_call"), 1, "one batched chain read");
+    assert_eq!(rpc.called("eth_call"), 3, "one grant multicall, the lens layout and one batched lens read");
     assert_eq!(rpc.called("eth_getLogs"), 0);
     let targets = index.targets();
     assert_eq!(targets.len(), 3, "one history page and one fill record per matching fill: {targets:?}");
@@ -118,14 +147,16 @@ async fn report_rows_summary_and_next_steps_from_mocked_sources() {
 }
 
 #[tokio::test]
-async fn report_without_the_index_uses_grant_budgets_and_says_proceeds_are_unknown() {
+async fn report_without_the_index_states_only_budget_facts_and_asks_for_a_retry() {
     let (rpc, app) = (chain(), app());
     let down = Origins { stream: "http://127.0.0.1:1", data: "http://127.0.0.1:1" };
     let report = build(record(), &crate::evm::read_provider(&rpc.url).unwrap(), &app.url, &down).await.unwrap();
     let e = |v: u64| (U256::from(v) * U256::from(E18)).to_string();
     let statuses: Vec<_> = report.tokens.iter().map(|r| (r.status.clone(), r.sold_raw.clone(), r.received_raw.is_none())).collect();
-    assert_eq!(statuses, vec![("sold".into(), e(100), true), ("partly_sold".into(), e(20), true), ("not_placed".into(), "0".into(), true), ("not_placed".into(), "0".into(), true)]);
+    assert_eq!(statuses, vec![("sold".into(), e(100), true), ("unknown".into(), e(20), true), ("unknown".into(), "0".into(), true), ("unknown".into(), "0".into(), true)]);
     assert!(report.warnings[0].starts_with("intent records unavailable"), "{:?}", report.warnings);
+    assert_eq!(serde_json::to_value(&report).unwrap()["summary"]["open_intents"], Value::Null, "open intents are unknown, not zero");
+    assert_eq!(report.next, vec![retry()]);
     let s = &report.summary;
     assert_eq!((s.received_raw.as_str(), s.known_proceeds_tokens, s.unknown_proceeds_tokens, s.unknown_proceeds_value_usd.as_str()), ("0", 0, 2, "210"));
     assert_eq!(report.summary.average_discount_pct, None);
@@ -185,4 +216,61 @@ fn open_intents_keep_the_row_open_and_ask_for_a_later_report() {
         format!("After the open intents close, run `batch-sell run --request {ID}` (MCP `batch_sell_run`) before the grant expires at 2027-01-15T08:01:00Z to offer the unsold amount again.")]);
     let ended = GrantState { active: false, ..grant };
     assert!(next(ID, &ended, &tally)[1].starts_with("The grant expired at 2027-01-15T08:01:00Z; selling the rest needs a new `batch-sell plan`"));
+}
+
+/// The report for one CCC intent the index lists as open with `deadline_ms`, and its fill record.
+async fn one_open_intent(lens: fn(&Order) -> IntentLensV3::IntentView, deadline_ms: u64, policy: (u64, u64)) -> (super::ReportOutput, Value) {
+    let mut order = fixture::order(owner(), spend()[2], 1, usdc(), 1, 8);
+    order.amountIn = U256::from(10) * U256::from(E18);
+    let id = crate::order_types::order_id(&order);
+    let index = index_with(vec![fixture::item(8453, &order, agent(), 1, "open", CREATED, deadline_ms)],
+        vec![(id, fixture::fill(id, "9900000", B256::repeat_byte(0xc1), CREATED + 100_000))]);
+    let (rpc, app) = (chain_with(lens, policy), app());
+    let report = build(record(), &crate::evm::read_provider(&rpc.url).unwrap(), &app.url, &Origins { stream: &index.url, data: &index.url }).await.unwrap();
+    let value = serde_json::to_value(&report).unwrap();
+    (report, value)
+}
+
+#[tokio::test]
+async fn an_intent_the_index_still_lists_as_open_is_sold_when_the_lens_finds_it_filled() {
+    let (report, value) = one_open_intent(|_| fixture::view(true, false, false), CREATED + 600_000, LIVE).await;
+    let row = &value["tokens"][2];
+    assert_eq!((row["status"].as_str(), row["sold_raw"].as_str(), row["received_raw"].as_str()), (Some("sold"), Some("10000000000000000000"), Some("9900000")), "{row}");
+    assert_eq!(row["fills"][0]["tx_hash"], format!("{:?}", B256::repeat_byte(0xc1)));
+    assert!(!report.warnings.iter().any(|w| w.contains("no fill recorded")), "{:?}", report.warnings);
+}
+
+#[tokio::test]
+async fn an_intent_the_index_lists_as_open_is_not_open_when_the_lens_finds_it_dead() {
+    let dead = |_: &Order| IntentLensV3::IntentView { killedByOwner: true, ..fixture::view(false, false, true) };
+    let (report, value) = one_open_intent(dead, NOW * 1000 + 300_000, LIVE).await;
+    assert_eq!((value["tokens"][2]["status"].as_str(), value["tokens"][2]["open_until"].as_str()), (Some("unsold"), None));
+    assert_eq!(value["summary"]["open_intents"], 0);
+    assert!(!report.next.iter().any(|line| line.contains("open until")), "{:?}", report.next);
+}
+
+#[tokio::test]
+async fn an_intent_the_lens_finds_open_is_not_open_after_a_revoke_or_policy_expiry() {
+    for (policy, generation_matches) in [((0, 2), false), ((NOW, 1), true)] {
+        let (report, value) = one_open_intent(|_| fixture::view(false, false, true), NOW * 1000 + 300_000, policy).await;
+        assert_eq!((report.grant.active, report.grant.generation_matches), (false, generation_matches), "{policy:?}");
+        assert_eq!((value["tokens"][2]["status"].as_str(), value["tokens"][2]["open_until"].as_str()), (Some("unsold"), None), "{policy:?}");
+        assert_eq!(value["summary"]["open_intents"], 0, "{policy:?}");
+        assert!(!report.next.iter().any(|line| line.contains("open until")), "{:?}", report.next);
+    }
+}
+
+fn retry() -> String {
+    format!("The intent index or the lens did not answer, so intents may be open; run `batch-sell report --request {ID}` (MCP `batch_sell_report`) again once they answer, before offering the unsold amount with `batch-sell run`.")
+}
+
+#[tokio::test]
+async fn a_failed_lens_read_reports_tokens_with_intents_unknown_and_asks_for_a_retry() {
+    let (rpc, app, index) = (rpc(None, LIVE), app(), index(7));
+    let report = build(record(), &crate::evm::read_provider(&rpc.url).unwrap(), &app.url, &Origins { stream: &index.url, data: &index.url }).await.unwrap();
+    let statuses: Vec<_> = report.tokens.iter().map(|r| r.status.as_str()).collect();
+    assert_eq!(statuses, ["sold", "unknown", "unknown", "not_placed"], "{:?}", report.warnings);
+    assert!(report.warnings.iter().any(|w| w.starts_with("intent statuses unavailable")), "{:?}", report.warnings);
+    assert_eq!(serde_json::to_value(&report).unwrap()["summary"]["open_intents"], Value::Null);
+    assert_eq!(report.next, vec![retry()]);
 }
