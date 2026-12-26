@@ -13,6 +13,12 @@
   `portfolio`, `batch-sell plan` and dry runs never sign in.
 - Requests to AgentSwap services carry the User-Agent `agentswap-cli/<version>`, or
   `agentswap-mcp/<version>` from `agentswap mcp`. Requests to RPC endpoints do not.
+- `key-info` shows the free requests left today, where the service reports them.
+
+### Fixed
+
+- `key-info` printed status `unknown`, no wallet and 0 remaining for every key. It now shows the
+  values that the service returns.
 
 ## 0.13.0
 
