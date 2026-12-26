@@ -16,7 +16,7 @@ pub(super) fn id(value: &str) -> Result<String> {
 }
 
 pub(super) fn client() -> Result<reqwest::Client> {
-    Ok(reqwest::Client::builder().redirect(reqwest::redirect::Policy::none())
+    Ok(crate::http::builder()
         .timeout(std::time::Duration::from_secs(30)).build()?)
 }
 

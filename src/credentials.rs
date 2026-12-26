@@ -1,5 +1,5 @@
 // Credential caching helpers for the standalone AgentSwap CLI.
-// Exports: credentials_path, load_api_key, save_api_key.
+// Exports: credentials_path, session_path, load_api_key, save_api_key, write_private.
 // Deps: std file creation/rename, getrandom, zeroize, eyre.
 
 use eyre::Result;
@@ -26,9 +26,18 @@ pub fn load_api_key() -> Option<String> {
     }
 }
 
-/// Atomically replaces the cache with a file private from creation on Unix.
+/// Where the wallet session token for quotes is kept between runs.
+pub fn session_path() -> Option<PathBuf> {
+    credentials_path().map(|path| path.with_file_name("quote-session.json"))
+}
+
 pub fn save_api_key(api_key: &str) -> Result<()> {
     let path = credentials_path().ok_or_else(|| eyre::eyre!("cannot determine home directory"))?;
+    write_private(&path, api_key.as_bytes())
+}
+
+/// Atomically replaces `path` with a file private from creation on Unix.
+pub fn write_private(path: &std::path::Path, contents: &[u8]) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -37,10 +46,10 @@ pub fn save_api_key(api_key: &str) -> Result<()> {
     let temporary = path.with_file_name(format!(".credentials-{}.tmp", hex::encode(nonce)));
     let mut file = create_private_file(&temporary)?;
     let result = (|| -> Result<()> {
-        file.write_all(api_key.as_bytes())?;
+        file.write_all(contents)?;
         file.sync_all()?;
         // Rename replaces the directory entry, never the target of a symlink/hard link.
-        std::fs::rename(&temporary, &path)?;
+        std::fs::rename(&temporary, path)?;
         Ok(())
     })();
     if result.is_err() {

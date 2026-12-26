@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.14.0
+
+### Added
+
+- With `--key-file` or `AGENTSWAP_KEY_FILE` set, a BNB Smart Chain quote refused with HTTP 429 signs
+  in with that wallet and is sent again at the higher signed-in limit. This applies to `quote`,
+  `batch-quote`, live `trade` and live `batch-sell run`, and to the matching MCP tools. The sign-in
+  is an off-chain signature that authorizes no transfer or trade. Its token is cached in
+  `~/.agentswap/quote-session.json`, readable only by the file's owner, and is sent only to
+  `https://meta-api.agentswap.co`. If the sign-in fails, the HTTP 429 answer is returned unchanged.
+  `portfolio`, `batch-sell plan` and dry runs never sign in.
+- Requests to AgentSwap services carry the User-Agent `agentswap-cli/<version>`, or
+  `agentswap-mcp/<version>` from `agentswap mcp`. Requests to RPC endpoints do not.
+
 ## 0.13.0
 
 ### Changed

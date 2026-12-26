@@ -84,7 +84,7 @@ pub(crate) async fn read(client: &Client, input: Input, provider: &DynProvider, 
     let config = discovery::config(&input.chain_id)?;
     let owner = order_types::parse_address(&input.owner)?;
     let max = input.max_usd.as_deref().map(|s| amount::fixed(s, false)).transpose()?;
-    let client = client.clone().with_x402(crate::x402::Config::disabled(), None);
+    let client = client.clone().without_signing();
     let (wallet_tokens, wallet_tokens_truncated, mut rows) = sources::wallet_tokens(app_origin, config.id, owner).await;
     let indexed = wallet_tokens == sources::WalletTokens::Indexed;
     let mut candidates = discovery::discover(config, &input.tokens, indexed)?;

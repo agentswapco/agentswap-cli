@@ -72,8 +72,7 @@ fn publication_identity(url: &str, body: &serde_json::Value) -> Option<String> {
 }
 
 async fn publish_request(url: &str, body: &serde_json::Value) -> Result<serde_json::Value> {
-    let response = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
+    let response = crate::http::builder()
         .timeout(std::time::Duration::from_secs(20)).build()?
         .post(url).json(body).send().await?;
     let status = response.status();

@@ -85,7 +85,9 @@ pub async fn execute_trade(
         return Err(eyre!("only agent-order mode is implemented in this release"));
     }
     input.dry_run |= !allow_trade;
-    let quote_out = quote::quote(client, quote_input(&input)).await?;
+    // A preview signs nothing, not even the sign-in that raises the quote rate limit.
+    let quotes = if input.dry_run { client.clone().with_session_signer(None) } else { client.clone() };
+    let quote_out = quote::quote(&quotes, quote_input(&input)).await?;
     let provider = evm::read_provider_checked(&evm::rpc_url(config), config.id).await?;
     let proxy_address = order_types::parse_address(&input.proxy)?;
     let proxy = UserProxyV6::new(proxy_address, provider.clone());

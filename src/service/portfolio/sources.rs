@@ -41,7 +41,7 @@ pub async fn wallet_tokens(origin: &str, chain: u64, owner: Address) -> (WalletT
 }
 
 async fn holdings(origin: &str, chain: u64, owner: Address) -> eyre::Result<Option<(Vec<super::Row>, bool)>> {
-    let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(std::time::Duration::from_secs(15)).build()?;
+    let client = crate::http::builder().timeout(std::time::Duration::from_secs(15)).build()?;
     let response = client.get(format!("{origin}/api/wallet-tokens"))
         .query(&[("chain", chain.to_string()), ("owner", format!("{owner:?}"))])
         .send().await?;

@@ -8,6 +8,7 @@ mod cli;
 mod credentials;
 mod display;
 mod evm;
+mod http;
 mod mcp;
 mod order_types;
 mod redact;
@@ -44,6 +45,7 @@ async fn main() {
 }
 
 async fn run_cli(cli: Cli) -> Result<()> {
+    if matches!(cli.command, Commands::Mcp) { http::identify_as_mcp(); }
     match &cli.command {
         Commands::BatchSell { command } => return commands::batch_sell::dispatch(&cli, command).await,
         Commands::Portfolio(input) => return commands::holdings::portfolio(&cli, input.clone()).await,
@@ -71,7 +73,7 @@ async fn run_cli(cli: Cli) -> Result<()> {
             asset: cli.x402_asset.clone(),
         },
         x402_signer.clone(),
-    );
+    ).with_session_signer(signer.clone());
     let intent_relay_client = client::Client::new(crate::routes::app_origin(), api_key).with_x402(
         x402::Config {
             enabled: cli.x402,
@@ -253,7 +255,7 @@ async fn run_cli(cli: Cli) -> Result<()> {
                 .or(signer)
                 .ok_or_else(|| eyre::eyre!("trade requires --key-file or AGENTSWAP_KEY_FILE"))?;
             commands::trade::run(
-                &client,
+                &client.with_session_signer(Some(signer.clone())),
                 signer,
                 commands::trade::Args {
                     chain_id,

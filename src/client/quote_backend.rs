@@ -1,7 +1,9 @@
 // Per-chain quote routing and normalization into the existing execution shape.
-// BSC requires a simulated ERC-20 route; quote credentials stay on the original service.
+// BSC requires a simulated ERC-20 route; the API key stays on the original service and the wallet
+// session on this one.
 use super::Client;
 use eyre::{Result, eyre};
+use reqwest::{Response, StatusCode};
 use serde_json::{Value, json};
 
 pub(crate) fn uses_meta(chain: u64) -> bool {
@@ -41,14 +43,36 @@ impl Client {
         let url = format!("{}{}", crate::routes::meta_origin(), crate::routes::QUOTE);
         #[cfg(test)]
         let url = self.meta_quote_url.clone().unwrap_or_else(|| format!("{}{}", crate::routes::meta_origin(), crate::routes::QUOTE));
-        let response = self.http.post(url).json(&request).send().await
-            .map_err(|e| eyre!("request failed: {e}"))?;
+        let response = self.meta_post(&url, &request).await?;
         let status = response.status();
         if !status.is_success() {
             let body = response.text().await.unwrap_or_default();
             return Err(eyre!("HTTP {status}: {body}"));
         }
         normalize(response.json().await.map_err(|e| eyre!("parse failed: {e}"))?)
+    }
+
+    /// Sends the quote with the wallet session, if there is one. A rate-limited answer to a request
+    /// without a valid session is retried once after signing in; if that fails, it stands.
+    async fn meta_post(&self, url: &str, request: &Value) -> Result<Response> {
+        let Some(session) = &self.meta_session else { return self.meta_send(url, request, None).await };
+        let token = session.current().await;
+        let response = self.meta_send(url, request, token.as_deref()).await?;
+        let rejected = response.headers().get("x-wallet-session").is_some_and(|state| state == "invalid");
+        if let (Some(token), true) = (&token, rejected) { session.forget(token).await; }
+        let raised = token.is_some() && !rejected;
+        if response.status() != StatusCode::TOO_MANY_REQUESTS || raised { return Ok(response); }
+        let origin = url.strip_suffix(crate::routes::QUOTE).unwrap_or(url);
+        let Some(token) = session.sign_in(&self.http, &format!("{origin}{}", crate::routes::WALLET_SESSION)).await else {
+            return Ok(response);
+        };
+        Ok(self.meta_send(url, request, Some(&token)).await.unwrap_or(response))
+    }
+
+    async fn meta_send(&self, url: &str, request: &Value, token: Option<&str>) -> Result<Response> {
+        let mut post = self.http.post(url).json(request);
+        if let Some(token) = token { post = post.bearer_auth(token); }
+        post.send().await.map_err(|e| eyre!("request failed: {e}"))
     }
 }
 

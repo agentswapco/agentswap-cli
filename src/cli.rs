@@ -37,8 +37,8 @@ pub struct Cli {
     #[arg(short = 'k', long, global = true, env = "SR_API_KEY")]
     pub api_key: Option<String>,
 
-    /// Local signer key file for `trade`, `batch-sell run`, `intent place` and the MCP signing tools; also the
-    /// fallback x402 signer when --x402-key-file is unset
+    /// Local signer key file for `trade`, `batch-sell run`, `intent place`, the MCP signing tools and the
+    /// BNB Smart Chain quote sign-in; also the fallback x402 signer when --x402-key-file is unset
     #[arg(long, global = true, env = "AGENTSWAP_KEY_FILE")]
     pub key_file: Option<String>,
 

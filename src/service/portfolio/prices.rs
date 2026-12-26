@@ -29,7 +29,7 @@ pub struct Price {
 }
 
 pub async fn prices(chain: u64, tokens: &[Address], origin: &str) -> BTreeMap<Address, Price> {
-    let Ok(client) = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(std::time::Duration::from_secs(15)).build() else { return BTreeMap::new(); };
+    let Ok(client) = crate::http::builder().timeout(std::time::Duration::from_secs(15)).build() else { return BTreeMap::new(); };
     let mut prices = BTreeMap::new();
     for chunk in tokens.chunks(240) {
         let addresses = chunk.iter().map(|a| format!("{a:?}")).collect::<Vec<_>>().join(",");

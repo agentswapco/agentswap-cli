@@ -40,6 +40,7 @@ pub fn intentscan_origins() -> (&'static str, &'static str) {
 }
 
 pub const QUOTE: &str = "/quote";
+pub const WALLET_SESSION: &str = "/auth/wallet-session";
 pub const QUOTE_LOOKUP: &str = "/quote/:hash";
 pub const HEALTH: &str = "/health";
 pub const CHAINS: &str = "/api/chains";

@@ -63,7 +63,7 @@ struct FillRecord {
 }
 
 fn client() -> Result<reqwest::Client> {
-    Ok(reqwest::Client::builder().redirect(reqwest::redirect::Policy::none())
+    Ok(crate::http::builder()
         .timeout(std::time::Duration::from_secs(15)).build()?)
 }
 

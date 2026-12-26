@@ -11,6 +11,8 @@ pub(super) struct Request {
     pub target: String,
     pub keyed: bool,
     pub paid: bool,
+    pub bearer: Option<String>,
+    pub user_agent: String,
     pub body: String,
 }
 
@@ -65,6 +67,7 @@ fn read_request(stream: &mut TcpStream) -> Request {
     let method = line.split_whitespace().next().unwrap().to_string();
     let target = line.split_whitespace().nth(1).unwrap().to_string();
     let (mut keyed, mut paid, mut length) = (false, false, 0);
+    let (mut bearer, mut user_agent) = (None, String::new());
     loop {
         line.clear();
         assert!(reader.read_line(&mut line).unwrap() > 0);
@@ -72,10 +75,12 @@ fn read_request(stream: &mut TcpStream) -> Request {
         if let Some((name, value)) = line.split_once(':') {
             keyed |= name.eq_ignore_ascii_case("x-api-key") && !value.trim().is_empty();
             paid |= name.eq_ignore_ascii_case("x-payment") && !value.trim().is_empty();
+            if name.eq_ignore_ascii_case("authorization") { bearer = value.trim().strip_prefix("Bearer ").map(str::to_string); }
+            if name.eq_ignore_ascii_case("user-agent") { user_agent = value.trim().to_string(); }
             if name.eq_ignore_ascii_case("content-length") { length = value.trim().parse().unwrap(); }
         }
     }
     let mut body = vec![0; length];
     reader.read_exact(&mut body).unwrap();
-    Request { method, target, keyed, paid, body: String::from_utf8(body).unwrap() }
+    Request { method, target, keyed, paid, bearer, user_agent, body: String::from_utf8(body).unwrap() }
 }

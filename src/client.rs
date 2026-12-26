@@ -2,6 +2,7 @@
 // Exports: Client.
 // Deps: reqwest, serde_json, eyre, crate::{routes, signer, x402}.
 mod transport;
+mod meta_session;
 mod quote_backend;
 mod rate_limit;
 pub(crate) use rate_limit::RateLimited;
@@ -29,22 +30,19 @@ pub struct Client {
     #[cfg(test)]
     pub(crate) meta_quote_url: Option<String>,
     pinned_quote: Option<(serde_json::Value, serde_json::Value)>,
+    meta_session: Option<Arc<meta_session::MetaSession>>,
 }
 
 impl Client {
     pub fn new(base_url: &str, api_key: Option<String>) -> Self {
         Self {
-            // Custom API/payment headers are not stripped by reqwest on redirects.
-            // This also covers payment retries enabled later by with_x402.
-            http: reqwest::Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .expect("HTTP client initialization failed"),
+            http: crate::http::builder().build().expect("HTTP client initialization failed"),
             base_url: base_url.trim_end_matches('/').to_string(),
             api_key,
             x402: crate::x402::Config::disabled(),
             x402_signer: None,
             pinned_quote: None,
+            meta_session: None,
             #[cfg(test)]
             meta_quote_url: None,
         }
@@ -58,6 +56,17 @@ impl Client {
         self.x402 = config;
         self.x402_signer = signer;
         self
+    }
+
+    /// Lets rate-limited quotes sign in with this wallet for a higher limit; see `meta_session`.
+    pub fn with_session_signer(mut self, signer: Option<Arc<dyn crate::signer::Signer>>) -> Self {
+        self.meta_session = signer.map(|signer| Arc::new(meta_session::MetaSession::new(signer, crate::credentials::session_path())));
+        self
+    }
+
+    /// For previews and reads that must not sign anything: neither payments nor a sign-in.
+    pub fn without_signing(self) -> Self {
+        self.with_x402(crate::x402::Config::disabled(), None).with_session_signer(None)
     }
 
     /// Bind one cloned client to a checked quote request; mismatches fail before any HTTP call.

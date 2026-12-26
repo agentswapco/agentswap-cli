@@ -78,8 +78,8 @@ async fn read(client: &Client, signer: Arc<dyn Signer>, input: Input, provider: 
         }
     }
     let prices = prices::prices(config.id, &addresses, app_origin).await;
-    // A forced or explicit preview must not sign x402 payments.
-    let client = if input.dry_run { client.clone().with_x402(crate::x402::Config::disabled(), None) } else { client.clone() };
+    // A forced or explicit preview must not sign x402 payments or a quote sign-in.
+    let client = if input.dry_run { client.clone().without_signing() } else { client.clone() };
     run(Context { client: &client, signer, input, provider, owner, receive, prices, policy, max, server_cap, wait, pacer: intent::Pacer::system() }).await
 }
 

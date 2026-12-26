@@ -39,6 +39,12 @@ and Arc Testnet (5042002) use V6. Agent delegation is unavailable on Ethereum (1
 
 BNB Smart Chain quotes come from the meta-aggregator and need the owner's V6 proxy as taker.
 Pass `--taker <0x>` to `quote` and `batch-quote`, or `taker` to MCP `quote` and `batch_quote`.
+These quotes are rate limited per IP address, and a wallet sign-in raises the limit. When a quote
+is refused with HTTP 429 and `--key-file` or `AGENTSWAP_KEY_FILE` is set, the CLI and the MCP
+server sign in with that wallet and send the quote again. The sign-in is an off-chain signature
+that authorizes no transfer or trade. The session token is cached in
+`~/.agentswap/quote-session.json` and sent only to `https://meta-api.agentswap.co`. `portfolio`,
+`batch-sell plan` and dry runs do not sign in.
 
 ## Portfolio and grant links
 
