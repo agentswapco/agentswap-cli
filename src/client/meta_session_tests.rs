@@ -95,9 +95,9 @@ async fn a_refused_token_is_replaced_once() {
 }
 
 #[tokio::test]
-async fn an_expired_or_foreign_cached_token_is_not_sent() {
+async fn an_unusable_cached_token_is_not_sent() {
     let foreign = token("v1.other", 3600).replace(&json!(signer().address()).to_string(), &json!(Address::repeat_byte(5)).to_string());
-    for cached in [token("v1.old", 30), foreign, "not json".into()] {
+    for cached in [token("v1.old", 30), foreign, token("v1.a\nb", 3600), "not json".into()] {
         let path = cache("stale");
         crate::credentials::write_private(&path, cached.as_bytes()).unwrap();
         let server = Server::start(vec![priced()]);

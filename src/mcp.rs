@@ -220,7 +220,7 @@ impl AgentSwapMcp {
 impl ServerHandler for AgentSwapMcp {
     fn get_info(&self) -> ServerInfo {
         ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
-            .with_instructions("AgentSwap tools: quote, batch_quote, tokens, pools, trade, intent_place, intent_list, intent_status, policy, portfolio, grant_link, batch_sell_plan, batch_sell_run, batch_sell_report. Use batch_sell_plan, give the owner the returned URL, then batch_sell_run after confirmation; send the owner the batch_sell_report result after each run and again after open intents close. Signing requires --allow-trade. Portfolio and grant_link are read-only; grant links require owner review in the app.")
+            .with_instructions("AgentSwap tools: quote, batch_quote, tokens, pools, trade, intent_place, intent_list, intent_status, policy, portfolio, grant_link, batch_sell_plan, batch_sell_run, batch_sell_report. Use batch_sell_plan, give the owner the returned URL, then batch_sell_run after confirmation; send the owner the batch_sell_report result after each run and again after open intents close. Trades, intents and batch sales require --allow-trade. With a signing key configured, a rate-limited quote signs a free sign-in message that raises the limit and grants no spending right. Portfolio and grant_link are read-only; grant links require owner review in the app.")
     }
 }
 

@@ -96,7 +96,10 @@ impl MetaSession {
     }
 
     fn usable(&self, token: &Token) -> bool {
-        token.address == self.signer.address() && token.expires_at > unix_now() + EXPIRY_MARGIN_SECS
+        // The token becomes a header value and a file: accept only what a token can be made of.
+        let text = &token.token;
+        let well_formed = text.len() <= 512 && text.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
+        well_formed && token.address == self.signer.address() && token.expires_at > unix_now() + EXPIRY_MARGIN_SECS
     }
 
     async fn request(&self, http: &reqwest::Client, url: &str) -> Result<Token> {
@@ -109,8 +112,6 @@ impl MetaSession {
         ensure!(response.status().is_success(), "sign-in returned HTTP {}", response.status());
         let token: Token = response.json().await?;
         ensure!(self.usable(&token), "sign-in returned an unusable token");
-        // The token becomes a header value and a file: accept only what a token can be made of.
-        ensure!(token.token.len() <= 512 && token.token.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)), "malformed token");
         Ok(token)
     }
 }
